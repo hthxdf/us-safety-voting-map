@@ -5,7 +5,8 @@
 // constraint; there is deliberately no edit / withdraw endpoint.
 //
 // Local SQLite is tried in this order, so the app starts anywhere:
-//   1. better-sqlite3 (declared dependency; builds/downloads on Railway)
+//   1. better-sqlite3 (optional; only tried if installed locally — it is NOT
+//      a declared dependency, because its native build fails on Railway)
 //   2. Node's built-in node:sqlite (Node >= 22.5)
 //   3. a plain JSON file (data/votes.json) with the same unique-key rule
 //      — only used when no SQLite engine is available at all.

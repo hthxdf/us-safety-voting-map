@@ -1,0 +1,1 @@
+{"dependencies":{"better-sqlite3":"^11.10.0","express":"^4.21.2","pg":"^8.13.1"},"description":"US safety voting map — one vote per platform account, Facebook Login verified. Railway-ready standalone rebuild of the Muse voting site.","engines":{"node":">=20"},"main":"server.js","name":"us-safety-voting-map","scripts":{"start":"node server.js"},"version":"1.0.0"}

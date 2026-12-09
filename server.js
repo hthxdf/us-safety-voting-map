@@ -1,0 +1,371 @@
+// US safety voting map — standalone backend.
+// Node.js + Express. Postgres when DATABASE_URL is set (Railway one-click
+// Postgres), otherwise a local SQLite file, so it runs locally with no setup.
+// One vote per platform account, enforced by a UNIQUE(platform, account_key)
+// constraint; there is deliberately no edit / withdraw endpoint.
+//
+// Local SQLite is tried in this order, so the app starts anywhere:
+//   1. better-sqlite3 (declared dependency; builds/downloads on Railway)
+//   2. Node's built-in node:sqlite (Node >= 22.5)
+//   3. a plain JSON file (data/votes.json) with the same unique-key rule
+//      — only used when no SQLite engine is available at all.
+//
+// Facebook: the App Secret is read ONLY from env FACEBOOK_APP_SECRET and is
+// never hardcoded, never logged, and never sent anywhere except to
+// graph.facebook.com itself (the token issuer) for debug_token verification.
+
+const path = require('path');
+const fs = require('fs');
+const express = require('express');
+
+const PORT = process.env.PORT || 3000;
+const FACEBOOK_APP_ID = process.env.FACEBOOK_APP_ID || '1177882588071498';
+const FACEBOOK_APP_SECRET = process.env.FACEBOOK_APP_SECRET || '';
+const DATABASE_URL = process.env.DATABASE_URL || '';
+
+const PLATFORMS = ['tiktok', 'x', 'facebook', 'youtube'];
+
+// 50 states + DC. Code is the stable key; names shown in the UI.
+const STATES = [
+  ['AL', 'Alabama', '阿拉巴马'], ['AK', 'Alaska', '阿拉斯加'], ['AZ', 'Arizona', '亚利桑那'],
+  ['AR', 'Arkansas', '阿肯色'], ['CA', 'California', '加利福尼亚'], ['CO', 'Colorado', '科罗拉多'],
+  ['CT', 'Connecticut', '康涅狄格'], ['DE', 'Delaware', '特拉华'], ['DC', 'District of Columbia', '华盛顿特区'],
+  ['FL', 'Florida', '佛罗里达'], ['GA', 'Georgia', '佐治亚'], ['HI', 'Hawaii', '夏威夷'],
+  ['ID', 'Idaho', '爱达荷'], ['IL', 'Illinois', '伊利诺伊'], ['IN', 'Indiana', '印第安纳'],
+  ['IA', 'Iowa', '艾奥瓦'], ['KS', 'Kansas', '堪萨斯'], ['KY', 'Kentucky', '肯塔基'],
+  ['LA', 'Louisiana', '路易斯安那'], ['ME', 'Maine', '缅因'], ['MD', 'Maryland', '马里兰'],
+  ['MA', 'Massachusetts', '马萨诸塞'], ['MI', 'Michigan', '密歇根'], ['MN', 'Minnesota', '明尼苏达'],
+  ['MS', 'Mississippi', '密西西比'], ['MO', 'Missouri', '密苏里'], ['MT', 'Montana', '蒙大拿'],
+  ['NE', 'Nebraska', '内布拉斯加'], ['NV', 'Nevada', '内华达'], ['NH', 'New Hampshire', '新罕布什尔'],
+  ['NJ', 'New Jersey', '新泽西'], ['NM', 'New Mexico', '新墨西哥'], ['NY', 'New York', '纽约'],
+  ['NC', 'North Carolina', '北卡罗来纳'], ['ND', 'North Dakota', '北达科他'], ['OH', 'Ohio', '俄亥俄'],
+  ['OK', 'Oklahoma', '俄克拉何马'], ['OR', 'Oregon', '俄勒冈'], ['PA', 'Pennsylvania', '宾夕法尼亚'],
+  ['RI', 'Rhode Island', '罗得岛'], ['SC', 'South Carolina', '南卡罗来纳'], ['SD', 'South Dakota', '南达科他'],
+  ['TN', 'Tennessee', '田纳西'], ['TX', 'Texas', '得克萨斯'], ['UT', 'Utah', '犹他'],
+  ['VT', 'Vermont', '佛蒙特'], ['VA', 'Virginia', '弗吉尼亚'], ['WA', 'Washington', '华盛顿'],
+  ['WV', 'West Virginia', '西弗吉尼亚'], ['WI', 'Wisconsin', '威斯康星'], ['WY', 'Wyoming', '怀俄明'],
+].map(([code, name, zh]) => ({ code, name, zh }));
+
+const STATE_BY_CODE = Object.fromEntries(STATES.map((s) => [s.code, s]));
+
+// ---------------------------------------------------------------- DB layer
+let dbKind = DATABASE_URL ? 'postgres' : 'sqlite';
+let pgPool = null;
+let sqlite = null;   // { exec, prepare } adapter, or null
+let jsonStore = null; // { rows, save } fallback, or null
+
+// Open a local SQLite file with whichever engine is available.
+// Returns { exec(sql), prepare(sql) -> {get,all,run} } or null.
+function openSqlite(file) {
+  try {
+    const Database = require('better-sqlite3');
+    const db = new Database(file);
+    return { exec: (s) => db.exec(s), prepare: (s) => db.prepare(s), engine: 'better-sqlite3' };
+  } catch (e) { /* binary unavailable in this environment; try built-in */ }
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(file);
+    return {
+      engine: 'node:sqlite',
+      exec: (s) => db.exec(s),
+      prepare: (s) => {
+        const st = db.prepare(s);
+        return {
+          get: (...a) => st.get(...a),
+          all: (...a) => st.all(...a),
+          run: (...a) => {
+            const r = st.run(...a);
+            return { lastInsertRowid: Number(r.lastInsertRowid), changes: r.changes };
+          },
+        };
+      },
+    };
+  } catch (e) { return null; }
+}
+
+function openJsonStore(file) {
+  let rows = [];
+  try { rows = JSON.parse(fs.readFileSync(file, 'utf8')); if (!Array.isArray(rows)) rows = []; } catch (e) { rows = []; }
+  return {
+    rows,
+    save() { fs.writeFileSync(file, JSON.stringify(rows)); },
+  };
+}
+
+async function dbInit() {
+  if (dbKind === 'postgres') {
+    const { Pool } = require('pg');
+    pgPool = new Pool({ connectionString: DATABASE_URL, ssl: { rejectUnauthorized: false } });
+    await pgPool.query(`
+      CREATE TABLE IF NOT EXISTS votes (
+        id SERIAL PRIMARY KEY,
+        platform TEXT NOT NULL,
+        account_key TEXT NOT NULL,
+        state_code TEXT NOT NULL,
+        state_name TEXT NOT NULL,
+        choice TEXT NOT NULL CHECK (choice IN ('safe','danger')),
+        verified BOOLEAN NOT NULL DEFAULT FALSE,
+        display_name TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (platform, account_key)
+      )`);
+    return;
+  }
+  const dataDir = path.join(__dirname, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  sqlite = openSqlite(path.join(dataDir, 'votes.db'));
+  if (sqlite) {
+    dbKind = `sqlite (${sqlite.engine})`;
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS votes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        account_key TEXT NOT NULL,
+        state_code TEXT NOT NULL,
+        state_name TEXT NOT NULL,
+        choice TEXT NOT NULL CHECK (choice IN ('safe','danger')),
+        verified INTEGER NOT NULL DEFAULT 0,
+        display_name TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE (platform, account_key)
+      )`);
+  } else {
+    dbKind = 'json-file';
+    jsonStore = openJsonStore(path.join(dataDir, 'votes.json'));
+  }
+}
+
+function rowToBallot(r) {
+  if (!r) return null;
+  return {
+    platform: r.platform,
+    accountKey: r.account_key,
+    stateCode: r.state_code,
+    stateName: r.state_name,
+    choice: r.choice,
+    verified: !!r.verified,
+    displayName: r.display_name || null,
+    createdAt: r.created_at,
+  };
+}
+
+async function dbGetBallot(platform, accountKey) {
+  if (dbKind === 'postgres') {
+    const { rows } = await pgPool.query(
+      'SELECT * FROM votes WHERE platform = $1 AND account_key = $2', [platform, accountKey]);
+    return rowToBallot(rows[0]);
+  }
+  if (jsonStore) {
+    return rowToBallot(jsonStore.rows.find((r) => r.platform === platform && r.account_key === accountKey));
+  }
+  const row = sqlite.prepare(
+    'SELECT * FROM votes WHERE platform = ? AND account_key = ?').get(platform, accountKey);
+  return rowToBallot(row);
+}
+
+async function dbInsertVote(v) {
+  // Returns {ballot} on success, or {alreadyVoted:true, ballot} on conflict.
+  if (dbKind === 'postgres') {
+    try {
+      const { rows } = await pgPool.query(
+        `INSERT INTO votes (platform, account_key, state_code, state_name, choice, verified, display_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [v.platform, v.accountKey, v.stateCode, v.stateName, v.choice, v.verified, v.displayName || null]);
+      return { ballot: rowToBallot(rows[0]) };
+    } catch (e) {
+      if (e.code === '23505') return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey) };
+      throw e;
+    }
+  }
+  if (jsonStore) {
+    if (jsonStore.rows.some((r) => r.platform === v.platform && r.account_key === v.accountKey)) {
+      return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey) };
+    }
+    const row = {
+      id: jsonStore.rows.length + 1,
+      platform: v.platform, account_key: v.accountKey, state_code: v.stateCode,
+      state_name: v.stateName, choice: v.choice, verified: v.verified ? 1 : 0,
+      display_name: v.displayName || null, created_at: new Date().toISOString(),
+    };
+    jsonStore.rows.push(row);
+    jsonStore.save();
+    return { ballot: rowToBallot(row) };
+  }
+  try {
+    const info = sqlite.prepare(
+      `INSERT INTO votes (platform, account_key, state_code, state_name, choice, verified, display_name)
+       VALUES (?,?,?,?,?,?,?)`).run(
+      v.platform, v.accountKey, v.stateCode, v.stateName, v.choice, v.verified ? 1 : 0, v.displayName || null);
+    const row = sqlite.prepare('SELECT * FROM votes WHERE id = ?').get(info.lastInsertRowid);
+    return { ballot: rowToBallot(row) };
+  } catch (e) {
+    if (String(e.code) === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE constraint failed/.test(String(e.message))) {
+      return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey) };
+    }
+    throw e;
+  }
+}
+
+async function dbResults(view) {
+  // view = 'all' or one platform. Returns per-state tallies + per-platform totals.
+  let tallyRows; // [{state_code, choice, n}]
+  let totals;
+  if (dbKind === 'postgres') {
+    const params = view === 'all' ? [] : [view];
+    const where = view === 'all' ? '' : ' WHERE platform = $1';
+    const r = await pgPool.query(
+      `SELECT state_code, choice, COUNT(*)::int AS n FROM votes${where} GROUP BY state_code, choice`, params);
+    tallyRows = r.rows;
+    const t = await pgPool.query('SELECT platform, COUNT(*)::int AS n FROM votes GROUP BY platform');
+    totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
+    for (const row of t.rows) totals[row.platform] = row.n;
+  } else {
+    const allRows = jsonStore
+      ? jsonStore.rows
+      : sqlite.prepare('SELECT * FROM votes').all();
+    const inView = view === 'all' ? allRows : allRows.filter((r) => r.platform === view);
+    const tally = {};
+    for (const r of inView) {
+      const k = `${r.state_code}|${r.choice}`;
+      tally[k] = (tally[k] || 0) + 1;
+    }
+    tallyRows = Object.entries(tally).map(([k, n]) => {
+      const [state_code, choice] = k.split('|');
+      return { state_code, choice, n };
+    });
+    totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
+    for (const r of allRows) totals[r.platform] = (totals[r.platform] || 0) + 1;
+  }
+  const states = {};
+  for (const s of STATES) states[s.code] = { code: s.code, name: s.name, zh: s.zh, safe: 0, danger: 0 };
+  for (const r of tallyRows) {
+    if (!states[r.state_code]) continue;
+    if (r.choice === 'safe') states[r.state_code].safe = Number(r.n);
+    else if (r.choice === 'danger') states[r.state_code].danger = Number(r.n);
+  }
+  totals.all = PLATFORMS.reduce((a, p) => a + totals[p], 0);
+  return { view, states: Object.values(states), totals };
+}
+
+// ------------------------------------------------------- Facebook verify
+async function verifyFacebookToken(accessToken) {
+  if (!accessToken) throw Object.assign(new Error('缺少 Facebook 登录凭证'), { status: 401 });
+  if (!FACEBOOK_APP_SECRET) {
+    throw Object.assign(new Error('服务器未配置 FACEBOOK_APP_SECRET，无法核对 Facebook 登录'), { status: 500 });
+  }
+  // debug_token: the access token is sent only to its issuer, graph.facebook.com.
+  const appToken = `${FACEBOOK_APP_ID}|${FACEBOOK_APP_SECRET}`;
+  const debugUrl = `https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(appToken)}`;
+  const debugRes = await fetch(debugUrl);
+  const debug = await debugRes.json();
+  const d = debug && debug.data;
+  if (!debugRes.ok || !d || !d.is_valid || d.app_id !== FACEBOOK_APP_ID || !d.user_id) {
+    throw Object.assign(new Error('Facebook 凭证无效或不是本站应用签发的'), { status: 401 });
+  }
+  const meRes = await fetch(
+    `https://graph.facebook.com/me?fields=id,name&access_token=${encodeURIComponent(accessToken)}`);
+  const me = await meRes.json();
+  if (!meRes.ok || !me.id || me.id !== d.user_id) {
+    throw Object.assign(new Error('无法从 Facebook 取回账号身份'), { status: 401 });
+  }
+  return { id: me.id, name: me.name || '' };
+}
+
+function normalizeAccountName(name) {
+  return String(name || '').trim().replace(/^@+/, '').replace(/\s+/g, ' ').toLowerCase();
+}
+
+// ------------------------------------------------------------------ app
+const app = express();
+app.use(express.json({ limit: '64kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/health', (req, res) => res.json({ ok: true, db: dbKind }));
+
+app.get('/api/auth-config', (req, res) => {
+  res.json({ facebookAppId: FACEBOOK_APP_ID, facebookReady: true });
+});
+
+app.post('/api/verify-facebook', async (req, res) => {
+  try {
+    const me = await verifyFacebookToken(req.body && req.body.accessToken);
+    res.json({ id: me.id, name: me.name });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || 'Facebook 验证失败' });
+  }
+});
+
+app.post('/api/vote', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const platform = String(b.platform || '').toLowerCase();
+    const stateCode = String(b.state || b.stateCode || '').toUpperCase();
+    const choice = String(b.choice || '').toLowerCase();
+    if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
+    if (!STATE_BY_CODE[stateCode]) return res.status(400).json({ error: '州无效' });
+    if (choice !== 'safe' && choice !== 'danger') return res.status(400).json({ error: '请选择 最安全 或 最危险' });
+
+    let accountKey, displayName, verified;
+    if (platform === 'facebook') {
+      // Facebook votes REQUIRE a token; a typed name is never accepted.
+      const me = await verifyFacebookToken(b.accessToken);
+      accountKey = `fb:${me.id}`;
+      displayName = me.name;
+      verified = true;
+    } else {
+      const name = normalizeAccountName(b.accountName || b.account);
+      if (!name) return res.status(400).json({ error: '请填写账号名' });
+      accountKey = name;
+      displayName = String(b.accountName || b.account).trim();
+      verified = false;
+    }
+
+    const result = await dbInsertVote({
+      platform, accountKey, stateCode, stateName: STATE_BY_CODE[stateCode].name,
+      choice, verified, displayName,
+    });
+    if (result.alreadyVoted) {
+      return res.status(409).json({ error: 'already_voted', message: '该账号已投过一票，不能更改', ballot: result.ballot });
+    }
+    res.json({ ok: true, ballot: result.ballot });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || '投票失败' });
+  }
+});
+
+app.get('/api/my-ballot', async (req, res) => {
+  try {
+    const platform = String(req.query.platform || '').toLowerCase();
+    if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
+    let accountKey;
+    if (platform === 'facebook') {
+      const me = await verifyFacebookToken(req.query.accessToken);
+      accountKey = `fb:${me.id}`;
+    } else {
+      const name = normalizeAccountName(req.query.accountName || req.query.account);
+      if (!name) return res.status(400).json({ error: '请填写账号名' });
+      accountKey = name;
+    }
+    res.json({ ballot: await dbGetBallot(platform, accountKey) });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || '查询失败' });
+  }
+});
+
+app.get('/api/results', async (req, res) => {
+  const view = String(req.query.view || 'all').toLowerCase();
+  if (view !== 'all' && !PLATFORMS.includes(view)) return res.status(400).json({ error: 'view 无效' });
+  res.json(await dbResults(view));
+});
+
+// Back-compat alias used by the earlier Muse build's probe flow.
+app.get('/api/getresults', async (req, res) => res.json(await dbResults(String(req.query.view || 'all').toLowerCase())));
+
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+dbInit().then(() => {
+  app.listen(PORT, () => console.log(`us-safety-voting-map listening on ${PORT} (db=${dbKind})`));
+}).catch((e) => {
+  console.error('DB init failed:', e.message);
+  process.exit(1);
+});

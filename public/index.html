@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>美国安全投票地图</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f6f7f9; color: #222; }
+  header { background: #16233f; color: #fff; padding: 18px 20px; }
+  header h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; opacity: .85; font-size: 14px; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+  .tabs button { border: 1px solid #cbd2dc; background: #fff; border-radius: 20px; padding: 8px 16px; cursor: pointer; font-size: 14px; }
+  .tabs button.active { background: #16233f; color: #fff; border-color: #16233f; }
+  .card { background: #fff; border: 1px solid #e2e5ea; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 8px; font-size: 17px; }
+  .legend { font-size: 13px; color: #555; }
+  .legend .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin: 0 4px 0 10px; }
+  #map { width: 100%; height: auto; display: block; }
+  #map path { stroke: #fff; stroke-width: 1; cursor: pointer; }
+  #map path.selected { stroke: #16233f; stroke-width: 3; }
+  #mapFallback { display: none; background: #fff8e1; border: 1px solid #f0d48a; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 10px; }
+  .states { display: flex; flex-wrap: wrap; gap: 6px; }
+  .states button { border: 1px solid #cbd2dc; background: #fff; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+  .states button.selected { background: #16233f; color: #fff; }
+  .choice-row { display: flex; gap: 10px; margin: 12px 0; }
+  .choice-row button { flex: 1; padding: 12px; font-size: 16px; border-radius: 10px; border: 2px solid transparent; cursor: pointer; }
+  #btnSafe { background: #e6f4ea; color: #137333; border-color: #137333; }
+  #btnSafe.on { background: #137333; color: #fff; }
+  #btnDanger { background: #fce8e6; color: #a50e0e; border-color: #a50e0e; }
+  #btnDanger.on { background: #a50e0e; color: #fff; }
+  input[type=text] { width: 100%; padding: 10px; font-size: 15px; border: 1px solid #cbd2dc; border-radius: 8px; }
+  .btn-primary { background: #1877f2; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; font-size: 15px; cursor: pointer; }
+  .btn-primary:disabled { opacity: .6; cursor: default; }
+  .btn-vote { background: #16233f; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; font-size: 16px; cursor: pointer; width: 100%; margin-top: 12px; }
+  .btn-vote:disabled { opacity: .6; cursor: default; }
+  .msg { margin-top: 10px; font-size: 14px; min-height: 20px; }
+  .msg.err { color: #a50e0e; }
+  .msg.ok { color: #137333; }
+  .locked { border: 2px solid #137333; background: #e6f4ea; }
+  .locked .badge { display: inline-block; background: #137333; color: #fff; border-radius: 4px; padding: 2px 8px; font-size: 12px; margin-left: 6px; }
+  .rank { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .rank ol { margin: 6px 0; padding-left: 20px; }
+  .rank li { margin: 3px 0; font-size: 14px; }
+  .totals { font-size: 14px; color: #555; }
+  .note { font-size: 13px; color: #666; }
+  @media (max-width: 640px) { .rank { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🗺️ 美国安全投票地图</h1>
+  <p>选一个州，投它 最安全 还是 最危险。每个平台账号只有一票，投完锁定，不能更改。</p>
+</header>
+<main>
+  <div class="tabs" id="tabs"></div>
+
+  <div class="card">
+    <h2>美国地图 <span class="legend"><span class="sw" style="background:#2e7d32"></span>偏安全<span class="sw" style="background:#c62828"></span>偏危险<span class="sw" style="background:#e8e8e8"></span>暂无投票</span></h2>
+    <div id="mapFallback">地图边界加载失败，可能是网络打不开地图数据。下面的州列表一样可以投票。</div>
+    <svg id="map" viewBox="0 0 960 600" role="img" aria-label="美国地图"></svg>
+    <p class="note">点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。</p>
+  </div>
+
+  <div class="card">
+    <h2>州列表</h2>
+    <div class="states" id="stateList"></div>
+  </div>
+
+  <div class="card" id="voteCard">
+    <h2>投票</h2>
+    <p id="selInfo">还没有选州。请先在地图或列表里点一个州。</p>
+    <div class="choice-row">
+      <button id="btnSafe" type="button">✅ 最安全</button>
+      <button id="btnDanger" type="button">⚠️ 最危险</button>
+    </div>
+    <div id="authArea"></div>
+    <button class="btn-vote" id="btnVote" type="button">确认投票（一票锁定，不可更改）</button>
+    <div class="msg" id="voteMsg"></div>
+  </div>
+
+  <div class="card locked" id="ballotCard" style="display:none">
+    <h2>已锁定的一票 <span class="badge" id="verifiedBadge" style="display:none">已通过 Facebook 登录验证</span></h2>
+    <p id="ballotText"></p>
+    <p class="note">这一票已经锁死，没有修改或撤回入口。换平台、换账号可以按各平台各算各的规则再投。</p>
+  </div>
+
+  <div class="card">
+    <h2>榜单</h2>
+    <p class="totals" id="totals"></p>
+    <div class="rank">
+      <div><h3>最安全 Top 5</h3><ol id="rankSafe"></ol></div>
+      <div><h3>最危险 Top 5</h3><ol id="rankDanger"></ol></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>计票说明</h2>
+    <p class="note">TikTok / X / Facebook / YouTube 各算各的：同一个平台账号一票，不跨平台去重。Facebook 必须先用 Facebook 登录，后端用 Facebook 发回的账号 ID 锁票；TikTok、X、YouTube 目前仍是填账号名计票（verified=false），页面上已写明，正式运营需接各平台登录。</p>
+  </div>
+</main>
+
+<script>
+const STATES = [
+  ['AL','Alabama','阿拉巴马'],['AK','Alaska','阿拉斯加'],['AZ','Arizona','亚利桑那'],['AR','Arkansas','阿肯色'],
+  ['CA','California','加利福尼亚'],['CO','Colorado','科罗拉多'],['CT','Connecticut','康涅狄格'],['DE','Delaware','特拉华'],
+  ['DC','District of Columbia','华盛顿特区'],['FL','Florida','佛罗里达'],['GA','Georgia','佐治亚'],['HI','Hawaii','夏威夷'],
+  ['ID','Idaho','爱达荷'],['IL','Illinois','伊利诺伊'],['IN','Indiana','印第安纳'],['IA','Iowa','艾奥瓦'],
+  ['KS','Kansas','堪萨斯'],['KY','Kentucky','肯塔基'],['LA','Louisiana','路易斯安那'],['ME','Maine','缅因'],
+  ['MD','Maryland','马里兰'],['MA','Massachusetts','马萨诸塞'],['MI','Michigan','密歇根'],['MN','Minnesota','明尼苏达'],
+  ['MS','Mississippi','密西西比'],['MO','Missouri','密苏里'],['MT','Montana','蒙大拿'],['NE','Nebraska','内布拉斯加'],
+  ['NV','Nevada','内华达'],['NH','New Hampshire','新罕布什尔'],['NJ','New Jersey','新泽西'],['NM','New Mexico','新墨西哥'],
+  ['NY','New York','纽约'],['NC','North Carolina','北卡罗来纳'],['ND','North Dakota','北达科他'],['OH','Ohio','俄亥俄'],
+  ['OK','Oklahoma','俄克拉何马'],['OR','Oregon','俄勒冈'],['PA','Pennsylvania','宾夕法尼亚'],['RI','Rhode Island','罗得岛'],
+  ['SC','South Carolina','南卡罗来纳'],['SD','South Dakota','南达科他'],['TN','Tennessee','田纳西'],['TX','Texas','得克萨斯'],
+  ['UT','Utah','犹他'],['VT','Vermont','佛蒙特'],['VA','Virginia','弗吉尼亚'],['WA','Washington','华盛顿'],
+  ['WV','West Virginia','西弗吉尼亚'],['WI','Wisconsin','威斯康星'],['WY','Wyoming','怀俄明'],
+];
+const STATE_MAP = Object.fromEntries(STATES.map(s => [s[0], { code: s[0], name: s[1], zh: s[2] }]));
+const PLATFORMS = [
+  ['all', '全部合计'], ['tiktok', 'TikTok'], ['x', 'X'], ['facebook', 'Facebook'], ['youtube', 'YouTube'],
+];
+const PLATFORM_LABEL = Object.fromEntries(PLATFORMS);
+
+let view = 'all';
+let votePlatform = 'facebook';
+let selectedState = null;
+let choice = null;
+let results = null;
+let fbAppId = null;
+let fbReady = false;
+let fbToken = null;
+let fbName = null;
+let fbScriptPromise = null;
+
+const $ = id => document.getElementById(id);
+const msg = (el, text, kind) => { el.textContent = text; el.className = 'msg ' + (kind || ''); };
+
+// ---------- tabs ----------
+const tabsEl = $('tabs');
+for (const [key, label] of PLATFORMS) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.className = key === view ? 'active' : '';
+  b.onclick = () => { view = key; [...tabsEl.children].forEach(x => x.classList.remove('active')); b.classList.add('active'); loadResults(); };
+  tabsEl.appendChild(b);
+}
+
+// ---------- state list ----------
+const listEl = $('stateList');
+for (const [code, name, zh] of STATES) {
+  const b = document.createElement('button');
+  b.textContent = `${zh} ${code}`;
+  b.dataset.code = code;
+  b.onclick = () => selectState(code);
+  listEl.appendChild(b);
+}
+
+// ---------- map ----------
+function project(lon, lat) {
+  // Simple equirectangular projection for the continental US + AK/HI (approx).
+  return [((lon + 125) / 60) * 960, ((50 - lat) / 30) * 600];
+}
+function ringToPath(ring) {
+  return ring.map((pt, i) => `${i === 0 ? 'M' : 'L'}${project(pt[0], pt[1]).map(n => n.toFixed(1)).join(',')}`).join(' ') + ' Z';
+}
+function geomToPath(geom) {
+  if (geom.type === 'Polygon') return geom.coordinates.map(ringToPath).join(' ');
+  if (geom.type === 'MultiPolygon') return geom.coordinates.map(poly => poly.map(ringToPath).join(' ')).join(' ');
+  return '';
+}
+async function loadMap() {
+  const urls = [
+    'https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/data/geojson/us-states.json',
+    'https://cdn.jsdelivr.net/gh/PublicaMundi/MappingAPI@master/data/geojson/us-states.json',
+  ];
+  for (const url of urls) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const gj = await res.json();
+      const svg = $('map');
+      const ns = 'http://www.w3.org/2000/svg';
+      for (const f of gj.features) {
+        const code = stateCodeFromName(f.properties && f.properties.name);
+        if (!code) continue;
+        const p = document.createElementNS(ns, 'path');
+        p.setAttribute('d', geomToPath(f.geometry));
+        p.dataset.code = code;
+        p.addEventListener('click', () => selectState(code));
+        const t = document.createElementNS(ns, 'title');
+        t.textContent = STATE_MAP[code].zh + ' ' + STATE_MAP[code].name;
+        p.appendChild(t);
+        svg.appendChild(p);
+      }
+      paintMap();
+      return;
+    } catch (e) { /* try next source */ }
+  }
+  $('mapFallback').style.display = 'block';
+  $('map').style.display = 'none';
+}
+function stateCodeFromName(name) {
+  if (!name) return null;
+  const hit = STATES.find(s => s[1].toLowerCase() === String(name).toLowerCase());
+  return hit ? hit[0] : null;
+}
+function colorFor(safe, danger) {
+  const total = safe + danger;
+  if (!total) return '#e8e8e8';
+  const idx = (safe - danger) / total; // -1..1
+  const strength = Math.min(1, Math.abs(idx) * 1.2 + 0.25);
+  if (idx > 0) {
+    const g = Math.round(180 - 90 * strength), r = Math.round(200 - 150 * strength);
+    return `rgb(${r},${g + 40},${Math.round(200 - 150 * strength)})`;
+  }
+  const r = 160 + Math.round(60 * strength);
+  return `rgb(${r},${Math.round(120 - 70 * strength)},${Math.round(120 - 70 * strength)})`;
+}
+function paintMap() {
+  if (!results) return;
+  const byCode = Object.fromEntries(results.states.map(s => [s.code, s]));
+  for (const p of document.querySelectorAll('#map path')) {
+    const s = byCode[p.dataset.code];
+    if (s) p.setAttribute('fill', colorFor(s.safe, s.danger));
+    p.classList.toggle('selected', p.dataset.code === selectedState);
+  }
+  for (const b of listEl.children) {
+    const s = byCode[b.dataset.code];
+    b.classList.toggle('selected', b.dataset.code === selectedState);
+    if (s) {
+      const total = s.safe + s.danger;
+      b.style.background = total ? colorFor(s.safe, s.danger) : '';
+      b.style.color = total ? '#fff' : '';
+    }
+  }
+}
+
+// ---------- results ----------
+async function loadResults() {
+  try {
+    const res = await fetch(`/api/results?view=${view}`);
+    results = await res.json();
+    paintMap();
+    const t = results.totals || {};
+    $('totals').textContent = `全部合计 ${t.all || 0} 票 · TikTok ${t.tiktok || 0} · X ${t.x || 0} · Facebook ${t.facebook || 0} · YouTube ${t.youtube || 0}`;
+    const withVotes = results.states.filter(s => s.safe + s.danger > 0);
+    const safeRank = [...withVotes].sort((a, b) => (b.safe - b.danger) / (b.safe + b.danger) - (a.safe - a.danger) / (a.safe + a.danger)).slice(0, 5);
+    const dangerRank = [...withVotes].sort((a, b) => (b.danger - b.safe) / (b.danger + b.safe) - (a.danger - a.safe) / (a.danger + a.safe)).slice(0, 5);
+    $('rankSafe').innerHTML = safeRank.map(s => `<li>${s.zh} ${s.code}：安全 ${s.safe} / 危险 ${s.danger}</li>`).join('') || '<li>暂无投票</li>';
+    $('rankDanger').innerHTML = dangerRank.map(s => `<li>${s.zh} ${s.code}：危险 ${s.danger} / 安全 ${s.safe}</li>`).join('') || '<li>暂无投票</li>';
+  } catch (e) { /* results load failure is non-fatal; list still works */ }
+}
+
+// ---------- selection / voting ----------
+function selectState(code) {
+  selectedState = code;
+  const s = STATE_MAP[code];
+  $('selInfo').textContent = `已选：${s.zh} ${s.name}（${code}）`;
+  paintMap();
+}
+$('btnSafe').onclick = () => { choice = 'safe'; $('btnSafe').classList.add('on'); $('btnDanger').classList.remove('on'); };
+$('btnDanger').onclick = () => { choice = 'danger'; $('btnDanger').classList.add('on'); $('btnSafe').classList.remove('on'); };
+
+function renderAuthArea() {
+  const area = $('authArea');
+  if (votePlatform === 'facebook') {
+    area.innerHTML = `
+      <p class="note">Facebook 必须先登录，后端用 Facebook 发回的账号 ID 锁票，一人一票。</p>
+      <button class="btn-primary" id="fbLoginBtn" type="button">${fbToken ? `已登录：${fbName || 'Facebook 用户'}（点此重新登录）` : '用 Facebook 登录'}</button>
+      <div class="msg" id="fbMsg"></div>`;
+    $('fbLoginBtn').onclick = loginWithFacebook;
+  } else {
+    area.innerHTML = `
+      <label style="font-size:14px">你的 ${PLATFORM_LABEL[votePlatform]} 账号名
+        <input type="text" id="accountInput" placeholder="例如 @yourname" autocomplete="off">
+      </label>
+      <p class="note">注意：${PLATFORM_LABEL[votePlatform]} 目前仍是填账号名计票（verified=false），未接平台登录；正式运营需接各平台登录后才算数。</p>`;
+    const saved = localStorage.getItem('acct:' + votePlatform);
+    if (saved) $('accountInput').value = saved;
+  }
+}
+// platform switcher for the vote panel (separate from the results view tabs)
+(function addVotePlatformPicker() {
+  const card = $('voteCard');
+  const row = document.createElement('div');
+  row.className = 'tabs';
+  row.style.marginTop = '0';
+  for (const [key, label] of PLATFORMS.filter(p => p[0] !== 'all')) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.className = key === votePlatform ? 'active' : '';
+    b.onclick = () => {
+      votePlatform = key;
+      [...row.children].forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      renderAuthArea();
+      checkMyBallot();
+    };
+    row.appendChild(b);
+  }
+  card.insertBefore(row, card.children[1]);
+})();
+
+// ---------- Facebook SDK (with timeout — no permanent hang) ----------
+function loadFbSdk() {
+  if (fbScriptPromise) return fbScriptPromise;
+  fbScriptPromise = new Promise((resolve, reject) => {
+    if (window.FB) return resolve();
+    const timer = setTimeout(() => {
+      fbScriptPromise = null;
+      const old = document.getElementById('facebook-jssdk');
+      if (old) old.remove();
+      reject(new Error('Facebook 登录组件一直加载不出来——多半是当前网络连不上 Facebook（connect.facebook.net 打不开，在中国大陆需要先连上能访问 Facebook 的网络）。处理好后点按钮重试即可。'));
+    }, 20000);
+    window.fbAsyncInit = function () {
+      clearTimeout(timer);
+      FB.init({ appId: fbAppId, cookie: true, xfbml: false, version: 'v19.0' });
+      resolve();
+    };
+    const s = document.createElement('script');
+    s.id = 'facebook-jssdk';
+    s.src = 'https://connect.facebook.net/en_US/sdk.js';
+    s.onerror = () => { clearTimeout(timer); fbScriptPromise = null; s.remove(); reject(new Error('Facebook 登录组件加载失败（connect.facebook.net 打不开），请确认网络能访问 Facebook 后重试。')); };
+    document.head.appendChild(s);
+  });
+  return fbScriptPromise;
+}
+async function loginWithFacebook() {
+  const m = $('fbMsg');
+  const btn = $('fbLoginBtn');
+  if (!fbAppId) { msg(m, '本站还没有配 Facebook App ID。', 'err'); return; }
+  btn.disabled = true;
+  btn.textContent = '正在打开 Facebook 登录…';
+  try {
+    msg(m, '正在加载 Facebook 登录组件…');
+    await loadFbSdk();
+    msg(m, '等待 Facebook 弹出窗口…');
+    const resp = await new Promise((resolve) => {
+      let done = false;
+      const timer = setTimeout(() => { if (!done) { done = true; resolve({ timeout: true }); } }, 60000);
+      FB.login((r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } }, { scope: 'public_profile,email' });
+    });
+    if (resp.timeout) { msg(m, 'Facebook 弹窗 60 秒没有回应：请确认浏览器允许本站弹窗，并确认 Meta 后台已把本站域名加进应用域名和 JSSDK 允许的网域。', 'err'); return; }
+    if (!resp.authResponse || !resp.authResponse.accessToken) { msg(m, 'Facebook 登录未完成或被取消。', 'err'); return; }
+    fbToken = resp.authResponse.accessToken;
+    const v = await fetch('/api/verify-facebook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accessToken: fbToken }) });
+    const data = await v.json();
+    if (!v.ok) throw new Error(data.error || 'Facebook 验证失败');
+    fbName = data.name;
+    msg(m, `已通过 Facebook 登录验证：${fbName}`, 'ok');
+    renderAuthArea();
+    checkMyBallot();
+  } catch (e) {
+    msg(m, e.message || 'Facebook 登录失败', 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = fbToken ? `已登录：${fbName || 'Facebook 用户'}（点此重新登录）` : '用 Facebook 登录';
+  }
+}
+
+async function checkMyBallot() {
+  try {
+    let url;
+    if (votePlatform === 'facebook') {
+      if (!fbToken) { $('ballotCard').style.display = 'none'; return; }
+      url = `/api/my-ballot?platform=facebook&accessToken=${encodeURIComponent(fbToken)}`;
+    } else {
+      const name = (localStorage.getItem('acct:' + votePlatform) || '').trim();
+      if (!name) { $('ballotCard').style.display = 'none'; return; }
+      url = `/api/my-ballot?platform=${votePlatform}&accountName=${encodeURIComponent(name)}`;
+    }
+    const res = await fetch(url);
+    const data = await res.json();
+    if (data.ballot) showBallot(data.ballot);
+    else $('ballotCard').style.display = 'none';
+  } catch (e) { /* ignore */ }
+}
+function showBallot(b) {
+  const s = STATE_MAP[b.stateCode] || { zh: b.stateName, name: b.stateName };
+  $('ballotText').textContent = `${PLATFORM_LABEL[b.platform]} · ${b.displayName || ''} · ${s.zh} ${s.name}（${b.stateCode}）· ${b.choice === 'safe' ? '最安全' : '最危险'} · ${b.createdAt || ''}`;
+  $('verifiedBadge').style.display = b.verified ? '' : 'none';
+  $('ballotCard').style.display = '';
+  $('voteCard').style.display = 'none';
+}
+
+$('btnVote').onclick = async () => {
+  const m = $('voteMsg');
+  if (!selectedState) { msg(m, '请先选一个州。', 'err'); return; }
+  if (!choice) { msg(m, '请选择 最安全 或 最危险。', 'err'); return; }
+  const body = { platform: votePlatform, state: selectedState, choice };
+  if (votePlatform === 'facebook') {
+    if (!fbToken) { msg(m, '请先点「用 Facebook 登录」。', 'err'); return; }
+    body.accessToken = fbToken;
+  } else {
+    const name = ($('accountInput').value || '').trim();
+    if (!name) { msg(m, '请填写账号名。', 'err'); return; }
+    body.accountName = name;
+    localStorage.setItem('acct:' + votePlatform, name);
+  }
+  $('btnVote').disabled = true;
+  msg(m, '正在提交…');
+  try {
+    const res = await fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) {
+      if (data.ballot) showBallot(data.ballot);
+      msg(m, data.message || data.error || '投票失败', 'err');
+      return;
+    }
+    showBallot(data.ballot);
+    msg(m, '投票成功，已锁定。', 'ok');
+    loadResults();
+  } catch (e) {
+    msg(m, '网络错误，投票未提交。', 'err');
+  } finally {
+    $('btnVote').disabled = false;
+  }
+};
+
+// ---------- init ----------
+(async function init() {
+  renderAuthArea();
+  try {
+    const res = await fetch('/api/auth-config');
+    const cfg = await res.json();
+    fbAppId = cfg.facebookAppId || null;
+    fbReady = !!cfg.facebookReady;
+  } catch (e) { /* auth config unavailable; Facebook login will report it */ }
+  loadResults();
+  loadMap();
+  checkMyBallot();
+})();
+</script>
+</body>
+</html>

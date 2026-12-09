@@ -59,7 +59,7 @@
 <header>
   <div class="lang-switch" id="langSwitch"></div>
   <h1 id="siteTitle">🗺️ 美国安全投票地图</h1>
-  <p id="siteSubtitle">选一个州，投它 最安全 还是 最危险。每个平台账号只有一票，投完锁定，不能更改。</p>
+  <p id="siteSubtitle">每个平台账号可以投两票：一票最安全、一票最危险，可以一次投完，也可以先投一票、以后再补另一票。每票投完锁定，不能更改。</p>
 </header>
 <main>
   <div class="tabs" id="tabs"></div>
@@ -79,20 +79,20 @@
   <div class="card" id="voteCard">
     <h2 id="voteTitle">投票</h2>
     <div class="tabs" id="votePlatforms" style="margin-top:0"></div>
-    <p id="selInfo">还没有选州。请先在地图或列表里点一个州。</p>
+    <p id="selInfo">还没有选州。请先点「✅ 最安全」选一个最安全州，选完会自动切到最危险。</p>
     <div class="choice-row">
       <button id="btnSafe" type="button">✅ 最安全</button>
       <button id="btnDanger" type="button">⚠️ 最危险</button>
     </div>
     <div id="authArea"></div>
-    <button class="btn-vote" id="btnVote" type="button">确认投票（一票锁定，不可更改）</button>
+    <button class="btn-vote" id="btnVote" type="button">确认投票（锁定，不可更改）</button>
     <div class="msg" id="voteMsg"></div>
   </div>
 
   <div class="card locked" id="ballotCard" style="display:none">
-    <h2><span id="lockedTitle">已锁定的一票</span> <span class="badge" id="verifiedBadge" style="display:none">已通过平台登录验证</span></h2>
+    <h2><span id="lockedTitle">已锁定的票</span> <span class="badge" id="verifiedBadge" style="display:none">已通过平台登录验证</span></h2>
     <p id="ballotText"></p>
-    <p class="note" id="lockedNote">这一票已经锁死，没有修改或撤回入口。换平台、换账号可以按各平台各算各的规则再投。</p>
+    <p class="note" id="lockedNote">每类票投完就锁死，没有修改或撤回入口。另一类没投的话，还可以在上面继续投。换平台、换账号可以按各平台各算各的规则再投。</p>
   </div>
 
   <div class="card">
@@ -106,7 +106,7 @@
 
   <div class="card">
     <h2 id="countTitle">计票说明</h2>
-    <p class="note" id="countNote">TikTok / X / Facebook / YouTube 各算各的：同一个平台账号一票，不跨平台去重。Facebook 必须先用 Facebook 登录，YouTube 必须先用 Google 登录，后端用平台发回的账号 ID 锁票；TikTok、X 目前仍是填账号名计票（verified=false），正式运营需接各平台登录。</p>
+    <p class="note" id="countNote">TikTok / X / Facebook / YouTube 各算各的：同一个平台账号可以投两票，一票最安全、一票最危险，不跨平台去重；每类票各锁一次，不能更改。Facebook 必须先用 Facebook 登录，YouTube 必须先用 Google 登录，后端用平台发回的账号 ID 锁票；TikTok、X 目前仍是填账号名计票（verified=false），正式运营需接各平台登录。</p>
   </div>
 </main>
 
@@ -115,25 +115,33 @@
 const I18N = {
 zh: {
   title: '美国安全投票地图',
-  subtitle: '选一个州，投它 最安全 还是 最危险。每个平台账号只有一票，投完锁定，不能更改。',
+  subtitle: '每个平台账号可以投两票：一票最安全、一票最危险，可以一次投完，也可以先投一票、以后再补另一票。每票投完锁定，不能更改。',
   tabAll: '全部合计', mapTitle: '美国地图', legSafe: '偏安全', legDanger: '偏危险', legNone: '暂无投票',
   mapFallback: '地图边界加载失败，可能是网络打不开地图数据。下面的州列表一样可以投票。',
   mapNote: '点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。',
   mapAria: '美国地图', stateList: '州列表', vote: '投票',
-  noState: '还没有选州。请先在地图或列表里点一个州。',
+  noState: '还没有选州。请先点「✅ 最安全」选一个最安全州，选完会自动切到最危险。',
   selected: '已选：{name}（{code}）',
   safest: '✅ 最安全', mostDangerous: '⚠️ 最危险',
-  confirmVote: '确认投票（一票锁定，不可更改）',
-  lockedTitle: '已锁定的一票', verifiedBadge: '已通过平台登录验证',
-  lockedNote: '这一票已经锁死，没有修改或撤回入口。换平台、换账号可以按各平台各算各的规则再投。',
+  confirmVote: '确认投票（锁定，不可更改）',
+  confirmBoth: '同时投出两票（锁定，不可更改）',
+  confirmOne: '投出这一票（另一票以后还能投）',
+  pickSafeNow: '现在选最安全州：点地图或列表。',
+  pickDangerNow: '最安全已选好，现在选最危险州：点地图或列表。',
+  selSafeOnly: '最安全：{safeName}（{safe}）· 最危险：还没选',
+  selDangerOnly: '最安全：还没选 · 最危险：{dangerName}（{danger}）',
+  selBoth: '最安全：{safeName}（{safe}）· 最危险：{dangerName}（{danger}）',
+  sameState: '同一个州不能同时是最安全又是最危险，请换一个州。',
+  lockedTitle: '已锁定的票', verifiedBadge: '已通过平台登录验证',
+  lockedNote: '每类票投完就锁死，没有修改或撤回入口。另一类没投的话，还可以在上面继续投。换平台、换账号可以按各平台各算各的规则再投。',
   leaderboard: '榜单',
   totals: '全部合计 {all} 票 · TikTok {t} · X {x} · Facebook {f} · YouTube {y}',
   rankSafe: '最安全 Top 5', rankDanger: '最危险 Top 5', noVotes: '暂无投票',
   rankSafeItem: '{name} {code}：安全 {safe} / 危险 {danger}',
   rankDangerItem: '{name} {code}：危险 {danger} / 安全 {safe}',
   countTitle: '计票说明',
-  countNote: 'TikTok / X / Facebook / YouTube 各算各的：同一个平台账号一票，不跨平台去重。Facebook 必须先用 Facebook 登录，YouTube 必须先用 Google 登录，后端用平台发回的账号 ID 锁票；TikTok、X 目前仍是填账号名计票（verified=false），正式运营需接各平台登录。',
-  fbNote: 'Facebook 必须先登录，后端用 Facebook 发回的账号 ID 锁票，一人一票。',
+  countNote: 'TikTok / X / Facebook / YouTube 各算各的：同一个平台账号可以投两票，一票最安全、一票最危险，不跨平台去重；每类票各锁一次，不能更改。Facebook 必须先用 Facebook 登录，YouTube 必须先用 Google 登录，后端用平台发回的账号 ID 锁票；TikTok、X 目前仍是填账号名计票（verified=false），正式运营需接各平台登录。',
+  fbNote: 'Facebook 必须先登录，后端用 Facebook 发回的账号 ID 锁票，每类一票。',
   fbLogin: '用 Facebook 登录', fbLoggedIn: '已登录：{name}（点此重新登录）',
   fbOpening: '正在打开 Facebook 登录…', fbLoading: '正在加载 Facebook 登录组件…', fbWaiting: '等待 Facebook 弹出窗口…',
   fbTimeout: 'Facebook 弹窗 60 秒没有回应：请确认浏览器允许本站弹窗，并确认 Meta 后台已把本站域名加进应用域名和 JSSDK 允许的网域。',
@@ -141,7 +149,7 @@ zh: {
   fbSdkBlocked: 'Facebook 登录组件一直加载不出来——多半是当前网络连不上 Facebook（connect.facebook.net 打不开，在中国大陆需要先连上能访问 Facebook 的网络）。处理好后点按钮重试即可。',
   fbSdkFailed: 'Facebook 登录组件加载失败（connect.facebook.net 打不开），请确认网络能访问 Facebook 后重试。',
   fbVerified: '已通过 Facebook 登录验证：{name}', fbFailed: 'Facebook 登录失败',
-  googleNote: 'YouTube 必须先用 Google 登录，后端用 Google 发回的账号 ID 锁票，一人一票。',
+  googleNote: 'YouTube 必须先用 Google 登录，后端用 Google 发回的账号 ID 锁票，每类一票。',
   googleLogin: '用 Google 登录', googleLoggedIn: '已登录：{name}（点此换账号）',
   googleOpening: '正在打开 Google 登录…', googleLoading: '正在加载 Google 登录组件…', googleWaiting: '等待 Google 登录…',
   googleTimeout: 'Google 登录 60 秒没有回应：请确认浏览器允许本站弹窗。',
@@ -155,30 +163,38 @@ zh: {
   loginFbFirst: '请先点「用 Facebook 登录」。', loginGoogleFirst: '请先点「用 Google 登录」。',
   enterAccount: '请填写账号名。', submitting: '正在提交…',
   voteOk: '投票成功，已锁定。', networkError: '网络错误，投票未提交。', voteFailed: '投票失败',
-  alreadyVoted: '该账号已投过一票，不能更改',
+  alreadyVoted: '该账号这一类已经投过，不能更改',
   choiceSafe: '最安全', choiceDanger: '最危险',
 },
 en: {
   title: 'US Safety Voting Map',
-  subtitle: 'Pick a state and vote it the safest or the most dangerous. One vote per platform account — locked after voting, no changes.',
+  subtitle: 'Each platform account can cast two votes — one for the safest state and one for the most dangerous — either together in one go, or one now and the other later. Each vote locks once cast and cannot be changed.',
   tabAll: 'All combined', mapTitle: 'US Map', legSafe: 'Leaning safe', legDanger: 'Leaning dangerous', legNone: 'No votes yet',
   mapFallback: 'Map boundaries failed to load — the map data may be unreachable from your network. You can still vote from the state list below.',
   mapNote: 'Click a state on the map or pick from the list below. Colors follow the safety index for this platform (or the combined total): more safe votes lean green, more danger votes lean red.',
   mapAria: 'US map', stateList: 'State List', vote: 'Vote',
-  noState: 'No state selected yet. Pick one on the map or in the list first.',
+  noState: 'No state selected yet. Tap “✅ Safest” and pick a safest state first — it will switch to most dangerous automatically.',
   selected: 'Selected: {name} ({code})',
   safest: '✅ Safest', mostDangerous: '⚠️ Most dangerous',
-  confirmVote: 'Confirm vote (one vote, locked, no changes)',
-  lockedTitle: 'Your locked vote', verifiedBadge: 'Verified with platform login',
-  lockedNote: 'This vote is locked — no edit or withdraw option. You can vote again on another platform or with another account; each platform counts separately.',
+  confirmVote: 'Confirm vote (locked, no changes)',
+  confirmBoth: 'Cast both votes together (locked, no changes)',
+  confirmOne: 'Cast this vote (you can still cast the other one later)',
+  pickSafeNow: 'Pick the safest state now: click the map or the list.',
+  pickDangerNow: 'Safest is picked. Now pick the most dangerous state: click the map or the list.',
+  selSafeOnly: 'Safest: {safeName} ({safe}) · Most dangerous: not picked yet',
+  selDangerOnly: 'Safest: not picked yet · Most dangerous: {dangerName} ({danger})',
+  selBoth: 'Safest: {safeName} ({safe}) · Most dangerous: {dangerName} ({danger})',
+  sameState: 'The same state cannot be both the safest and the most dangerous — please pick a different one.',
+  lockedTitle: 'Your locked votes', verifiedBadge: 'Verified with platform login',
+  lockedNote: 'Each vote locks once cast — no edit or withdraw option. If you have not cast the other category yet, you can still cast it above. You can vote again on another platform or with another account; each platform counts separately.',
   leaderboard: 'Leaderboard',
   totals: 'Total {all} votes · TikTok {t} · X {x} · Facebook {f} · YouTube {y}',
   rankSafe: 'Safest Top 5', rankDanger: 'Most Dangerous Top 5', noVotes: 'No votes yet',
   rankSafeItem: '{name} {code}: Safe {safe} / Danger {danger}',
   rankDangerItem: '{name} {code}: Danger {danger} / Safe {safe}',
   countTitle: 'How votes are counted',
-  countNote: 'TikTok / X / Facebook / YouTube are counted separately: one vote per platform account, no cross-platform deduplication. Facebook requires Facebook login and YouTube requires Google login — the backend locks each vote to the account ID returned by the platform. TikTok and X still use typed account names (verified=false); full platform login is needed for official operation.',
-  fbNote: 'Facebook login is required first — the backend locks your vote to the account ID returned by Facebook, one vote per person.',
+  countNote: 'TikTok / X / Facebook / YouTube are counted separately: one platform account can cast two votes — one safest, one most dangerous — with no cross-platform deduplication; each category locks separately and cannot be changed. Facebook requires Facebook login and YouTube requires Google login — the backend locks each vote to the account ID returned by the platform. TikTok and X still use typed account names (verified=false); full platform login is needed for official operation.',
+  fbNote: 'Facebook login is required first — the backend locks your vote to the account ID returned by Facebook, one vote per category.',
   fbLogin: 'Log in with Facebook', fbLoggedIn: 'Logged in: {name} (click to log in again)',
   fbOpening: 'Opening Facebook login…', fbLoading: 'Loading the Facebook login component…', fbWaiting: 'Waiting for the Facebook popup…',
   fbTimeout: 'The Facebook popup did not respond in 60 seconds. Please allow popups for this site and confirm that Meta has this site’s domain in the app domains and the JavaScript SDK allowed domains.',
@@ -186,7 +202,7 @@ en: {
   fbSdkBlocked: 'The Facebook login component won’t load — most likely the current network can’t reach Facebook (connect.facebook.net is unreachable; in mainland China you need a network that can access Facebook). Fix the network, then tap the button to retry.',
   fbSdkFailed: 'Failed to load the Facebook login component (connect.facebook.net is unreachable). Please confirm your network can access Facebook and retry.',
   fbVerified: 'Verified with Facebook login: {name}', fbFailed: 'Facebook login failed',
-  googleNote: 'Google login is required first for YouTube — the backend locks your vote to the account ID returned by Google, one vote per person.',
+  googleNote: 'Google login is required first for YouTube — the backend locks your vote to the account ID returned by Google, one vote per category.',
   googleLogin: 'Sign in with Google', googleLoggedIn: 'Signed in: {name} (click to switch account)',
   googleOpening: 'Opening Google sign-in…', googleLoading: 'Loading the Google sign-in component…', googleWaiting: 'Waiting for Google sign-in…',
   googleTimeout: 'Google sign-in did not respond in 60 seconds. Please allow popups for this site.',
@@ -200,30 +216,38 @@ en: {
   loginFbFirst: 'Please log in with Facebook first.', loginGoogleFirst: 'Please sign in with Google first.',
   enterAccount: 'Please enter your account name.', submitting: 'Submitting…',
   voteOk: 'Vote submitted and locked.', networkError: 'Network error — vote not submitted.', voteFailed: 'Vote failed',
-  alreadyVoted: 'This account has already voted and cannot change it',
+  alreadyVoted: 'This account has already voted in this category and cannot change it',
   choiceSafe: 'Safest', choiceDanger: 'Most dangerous',
 },
 es: {
   title: 'Mapa de votación de seguridad en EE. UU.',
-  subtitle: 'Elige un estado y vota si es el más seguro o el más peligroso. Un voto por cuenta de plataforma; queda bloqueado y no se puede cambiar.',
+  subtitle: 'Cada cuenta de plataforma puede emitir dos votos: uno por el estado más seguro y otro por el más peligroso, juntos en un solo envío o uno ahora y el otro después. Cada voto queda bloqueado y no se puede cambiar.',
   tabAll: 'Total combinado', mapTitle: 'Mapa de EE. UU.', legSafe: 'Más seguro', legDanger: 'Más peligroso', legNone: 'Sin votos',
   mapFallback: 'No se pudieron cargar los límites del mapa; es posible que los datos no sean accesibles desde tu red. Puedes votar con la lista de estados.',
   mapNote: 'Haz clic en un estado del mapa o elígelo en la lista. Los colores siguen el índice de seguridad de esta plataforma (o el total combinado): más votos de seguridad, más verde; más votos de peligro, más rojo.',
   mapAria: 'Mapa de EE. UU.', stateList: 'Lista de estados', vote: 'Votar',
-  noState: 'Aún no has elegido un estado. Elige uno en el mapa o en la lista.',
+  noState: 'Aún no has elegido un estado. Toca «✅ Más seguro» y elige primero el estado más seguro; cambiará automáticamente al más peligroso.',
   selected: 'Elegido: {name} ({code})',
   safest: '✅ Más seguro', mostDangerous: '⚠️ Más peligroso',
-  confirmVote: 'Confirmar voto (un voto, bloqueado, sin cambios)',
-  lockedTitle: 'Tu voto bloqueado', verifiedBadge: 'Verificado con inicio de sesión de la plataforma',
-  lockedNote: 'Este voto está bloqueado; no se puede modificar ni retirar. Puedes votar de nuevo en otra plataforma o con otra cuenta; cada plataforma cuenta por separado.',
+  confirmVote: 'Confirmar voto (bloqueado, sin cambios)',
+  confirmBoth: 'Enviar los dos votos juntos (bloqueados, sin cambios)',
+  confirmOne: 'Enviar este voto (el otro lo puedes enviar después)',
+  pickSafeNow: 'Elige ahora el estado más seguro: haz clic en el mapa o en la lista.',
+  pickDangerNow: 'El más seguro ya está elegido. Ahora elige el estado más peligroso: haz clic en el mapa o en la lista.',
+  selSafeOnly: 'Más seguro: {safeName} ({safe}) · Más peligroso: aún no elegido',
+  selDangerOnly: 'Más seguro: aún no elegido · Más peligroso: {dangerName} ({danger})',
+  selBoth: 'Más seguro: {safeName} ({safe}) · Más peligroso: {dangerName} ({danger})',
+  sameState: 'El mismo estado no puede ser a la vez el más seguro y el más peligroso; elige otro estado.',
+  lockedTitle: 'Tus votos bloqueados', verifiedBadge: 'Verificado con inicio de sesión de la plataforma',
+  lockedNote: 'Cada voto queda bloqueado una vez emitido; no se puede modificar ni retirar. Si aún no has emitido la otra categoría, todavía puedes hacerlo arriba. Puedes votar de nuevo en otra plataforma o con otra cuenta; cada plataforma cuenta por separado.',
   leaderboard: 'Clasificación',
   totals: 'Total: {all} votos · TikTok {t} · X {x} · Facebook {f} · YouTube {y}',
   rankSafe: 'Top 5 más seguros', rankDanger: 'Top 5 más peligrosos', noVotes: 'Sin votos',
   rankSafeItem: '{name} {code}: Seguro {safe} / Peligro {danger}',
   rankDangerItem: '{name} {code}: Peligro {danger} / Seguro {safe}',
   countTitle: 'Cómo se cuentan los votos',
-  countNote: 'TikTok / X / Facebook / YouTube se cuentan por separado: un voto por cuenta de plataforma, sin deduplicación entre plataformas. Facebook requiere inicio de sesión con Facebook y YouTube requiere inicio de sesión con Google; el servidor bloquea cada voto con el ID de cuenta que devuelve la plataforma. TikTok y X aún usan nombres de cuenta escritos (verified=false); para la operación oficial hace falta el inicio de sesión de cada plataforma.',
-  fbNote: 'Primero debes iniciar sesión con Facebook; el servidor bloquea tu voto con el ID de cuenta que devuelve Facebook, un voto por persona.',
+  countNote: 'TikTok / X / Facebook / YouTube se cuentan por separado: una cuenta de plataforma puede emitir dos votos, uno por el más seguro y otro por el más peligroso, sin deduplicación entre plataformas; cada categoría se bloquea por separado y no se puede cambiar. Facebook requiere inicio de sesión con Facebook y YouTube requiere inicio de sesión con Google; el servidor bloquea cada voto con el ID de cuenta que devuelve la plataforma. TikTok y X aún usan nombres de cuenta escritos (verified=false); para la operación oficial hace falta el inicio de sesión de cada plataforma.',
+  fbNote: 'Primero debes iniciar sesión con Facebook; el servidor bloquea tu voto con el ID de cuenta que devuelve Facebook, un voto por categoría.',
   fbLogin: 'Iniciar sesión con Facebook', fbLoggedIn: 'Sesión iniciada: {name} (haz clic para volver a iniciar sesión)',
   fbOpening: 'Abriendo el inicio de sesión de Facebook…', fbLoading: 'Cargando el componente de inicio de sesión de Facebook…', fbWaiting: 'Esperando la ventana emergente de Facebook…',
   fbTimeout: 'La ventana emergente de Facebook no respondió en 60 segundos. Permite las ventanas emergentes de este sitio y confirma que Meta tiene el dominio del sitio en los dominios de la app y en los dominios permitidos del SDK de JavaScript.',
@@ -231,7 +255,7 @@ es: {
   fbSdkBlocked: 'El componente de inicio de sesión de Facebook no carga; probablemente la red actual no puede acceder a Facebook (connect.facebook.net no es accesible; en China continental necesitas una red que pueda acceder a Facebook). Revisa la red y vuelve a intentarlo.',
   fbSdkFailed: 'No se pudo cargar el componente de inicio de sesión de Facebook (connect.facebook.net no es accesible). Confirma que tu red puede acceder a Facebook y vuelve a intentarlo.',
   fbVerified: 'Verificado con Facebook: {name}', fbFailed: 'Error al iniciar sesión con Facebook',
-  googleNote: 'Para YouTube primero debes iniciar sesión con Google; el servidor bloquea tu voto con el ID de cuenta que devuelve Google, un voto por persona.',
+  googleNote: 'Para YouTube primero debes iniciar sesión con Google; el servidor bloquea tu voto con el ID de cuenta que devuelve Google, un voto por categoría.',
   googleLogin: 'Iniciar sesión con Google', googleLoggedIn: 'Sesión iniciada: {name} (haz clic para cambiar de cuenta)',
   googleOpening: 'Abriendo el inicio de sesión de Google…', googleLoading: 'Cargando el componente de inicio de sesión de Google…', googleWaiting: 'Esperando el inicio de sesión de Google…',
   googleTimeout: 'El inicio de sesión de Google no respondió en 60 segundos. Permite las ventanas emergentes de este sitio.',
@@ -245,7 +269,7 @@ es: {
   loginFbFirst: 'Primero inicia sesión con Facebook.', loginGoogleFirst: 'Primero inicia sesión con Google.',
   enterAccount: 'Escribe tu nombre de cuenta.', submitting: 'Enviando…',
   voteOk: 'Voto enviado y bloqueado.', networkError: 'Error de red; el voto no se envió.', voteFailed: 'Error al votar',
-  alreadyVoted: 'Esta cuenta ya votó y no se puede cambiar',
+  alreadyVoted: 'Esta cuenta ya votó en esta categoría y no se puede cambiar',
   choiceSafe: 'Más seguro', choiceDanger: 'Más peligroso',
 },
 };
@@ -266,7 +290,9 @@ const t = (key, vars) => {
 };
 // A few server messages come back in Chinese; translate the ones users can hit.
 const SERVER_MSG = {
+  '该账号这一类已经投过，不能更改': 'alreadyVoted',
   '该账号已投过一票，不能更改': 'alreadyVoted',
+  '同一个州不能同时是最安全又是最危险，请换一个州': 'sameState',
   '投票失败': 'voteFailed', '平台无效': 'pickState', '州无效': 'pickState',
   '请选择 最安全 或 最危险': 'pickChoice', '请填写账号名': 'enterAccount',
   '查询失败': 'voteFailed', '网络错误，投票未提交。': 'networkError',
@@ -307,10 +333,13 @@ function platformLabel(key) { return key === 'all' ? t('tabAll') : PLATFORM_LABE
 
 let view = 'all';
 let votePlatform = 'facebook';
-let selectedState = null;
-let choice = null;
+let safeState = null;
+let dangerState = null;
+let activePick = 'safe'; // which category the next map/list click fills
 let results = null;
-let currentBallot = null;
+let myBallots = [];
+let safeBallot = null;
+let dangerBallot = null;
 let fbAppId = null;
 let fbReady = false;
 let fbToken = null;
@@ -359,7 +388,6 @@ function applyLang() {
   $('voteTitle').textContent = t('vote');
   $('btnSafe').textContent = t('safest');
   $('btnDanger').textContent = t('mostDangerous');
-  $('btnVote').textContent = t('confirmVote');
   $('lockedTitle').textContent = t('lockedTitle');
   $('verifiedBadge').textContent = t('verifiedBadge');
   $('lockedNote').textContent = t('lockedNote');
@@ -375,17 +403,57 @@ function applyLang() {
   renderVotePlatforms();
   renderAuthArea();
   renderResults();
-  if (currentBallot) showBallot(currentBallot);
+  if (myBallots.length) showBallots(myBallots);
   for (const p of document.querySelectorAll('#map path')) {
     const title = p.querySelector('title');
     if (title) title.textContent = stateName(p.dataset.code) + ' ' + STATE_MAP[p.dataset.code].name;
   }
   paintMap();
 }
+function resetPicks() {
+  safeState = null; dangerState = null; activePick = 'safe';
+  myBallots = []; safeBallot = null; dangerBallot = null;
+  $('ballotCard').style.display = 'none';
+  $('voteCard').style.display = '';
+  $('voteMsg').textContent = '';
+  updateSelInfo();
+  paintMap();
+}
+function setActivePick(pick) {
+  // A locked category cannot be picked again; fall back to the open one.
+  if (pick === 'safe' && safeBallot) pick = 'danger';
+  if (pick === 'danger' && dangerBallot) pick = 'safe';
+  if (pick === 'safe' && safeBallot) return;
+  if (pick === 'danger' && dangerBallot) return;
+  activePick = pick;
+  updateSelInfo();
+}
+function newPicks() {
+  // Picks not yet locked (locked picks are already in safeBallot/dangerBallot).
+  const out = [];
+  if (safeState && !safeBallot) out.push({ state: safeState, choice: 'safe' });
+  if (dangerState && !dangerBallot) out.push({ state: dangerState, choice: 'danger' });
+  return out;
+}
 function updateSelInfo() {
-  if (!selectedState) { $('selInfo').textContent = t('noState'); return; }
-  const s = STATE_MAP[selectedState];
-  $('selInfo').textContent = t('selected', { name: stateName(selectedState) + ' ' + s.name, code: selectedState });
+  const btn = $('btnVote');
+  if (!safeState && !dangerState) {
+    $('selInfo').textContent = t('noState');
+    btn.textContent = t('confirmVote');
+  } else if (safeState && dangerState) {
+    $('selInfo').textContent = t('selBoth', { safeName: stateName(safeState) + ' ' + STATE_MAP[safeState].name, safe: safeState, dangerName: stateName(dangerState) + ' ' + STATE_MAP[dangerState].name, danger: dangerState });
+    btn.textContent = newPicks().length === 2 ? t('confirmBoth') : t('confirmOne');
+  } else if (safeState) {
+    $('selInfo').textContent = t('selSafeOnly', { safeName: stateName(safeState) + ' ' + STATE_MAP[safeState].name, safe: safeState }) + ' — ' + (dangerBallot ? '' : t('pickDangerNow'));
+    btn.textContent = t('confirmOne');
+  } else {
+    $('selInfo').textContent = t('selDangerOnly', { dangerName: stateName(dangerState) + ' ' + STATE_MAP[dangerState].name, danger: dangerState }) + ' — ' + (safeBallot ? '' : t('pickSafeNow'));
+    btn.textContent = t('confirmOne');
+  }
+  $('btnSafe').classList.toggle('on', activePick === 'safe');
+  $('btnDanger').classList.toggle('on', activePick === 'danger');
+  $('btnSafe').disabled = !!safeBallot;
+  $('btnDanger').disabled = !!dangerBallot;
 }
 
 // ---------- tabs ----------
@@ -515,12 +583,11 @@ function colorFor(safe, danger) {
   return `rgb(${r},${Math.round(120 - 70 * strength)},${Math.round(120 - 70 * strength)})`;
 }
 function paintMap() {
-  if (!results) return;
-  const byCode = Object.fromEntries(results.states.map(s => [s.code, s]));
+  const byCode = results ? Object.fromEntries(results.states.map(s => [s.code, s])) : {};
   for (const p of document.querySelectorAll('#map path')) {
     const s = byCode[p.dataset.code];
     if (s) p.setAttribute('fill', colorFor(s.safe, s.danger));
-    p.classList.toggle('selected', p.dataset.code === selectedState);
+    p.classList.toggle('selected', p.dataset.code === safeState || p.dataset.code === dangerState);
   }
   for (const l of document.querySelectorAll('#map text.state-label')) {
     const s = byCode[l.dataset.code];
@@ -528,7 +595,7 @@ function paintMap() {
   }
   for (const b of $('stateList').children) {
     const s = byCode[b.dataset.code];
-    b.classList.toggle('selected', b.dataset.code === selectedState);
+    b.classList.toggle('selected', b.dataset.code === safeState || b.dataset.code === dangerState);
     if (s) {
       const total = s.safe + s.danger;
       b.style.background = total ? colorFor(s.safe, s.danger) : '';
@@ -558,13 +625,26 @@ function renderResults() {
 }
 
 // ---------- selection / voting ----------
+// A map/list click fills the active category (safe first, then danger).
+// Clicking the same state for both categories is blocked at submit time.
 function selectState(code) {
-  selectedState = code;
+  let target = activePick;
+  if (target === 'safe' && safeBallot) target = 'danger';
+  if (target === 'danger' && dangerBallot) target = 'safe';
+  if (target === 'safe' && safeBallot) return;
+  if (target === 'danger' && dangerBallot) return;
+  if (target === 'safe') {
+    safeState = code;
+    if (!dangerBallot) activePick = 'danger'; // simultaneous flow: pick safe, then danger
+  } else {
+    dangerState = code;
+    if (!safeBallot) activePick = 'safe';
+  }
   updateSelInfo();
   paintMap();
 }
-$('btnSafe').onclick = () => { choice = 'safe'; $('btnSafe').classList.add('on'); $('btnDanger').classList.remove('on'); };
-$('btnDanger').onclick = () => { choice = 'danger'; $('btnDanger').classList.add('on'); $('btnSafe').classList.remove('on'); };
+$('btnSafe').onclick = () => setActivePick('safe');
+$('btnDanger').onclick = () => setActivePick('danger');
 
 function renderVotePlatforms() {
   const row = $('votePlatforms');
@@ -577,6 +657,7 @@ function renderVotePlatforms() {
       votePlatform = key;
       [...row.children].forEach(x => x.classList.remove('active'));
       b.classList.add('active');
+      resetPicks();
       renderAuthArea();
       checkMyBallot();
     };
@@ -739,36 +820,54 @@ async function checkMyBallot() {
   try {
     let url;
     if (votePlatform === 'facebook') {
-      if (!fbToken) { $('ballotCard').style.display = 'none'; return; }
+      if (!fbToken) { resetPicks(); return; }
       url = `/api/my-ballot?platform=facebook&accessToken=${encodeURIComponent(fbToken)}`;
     } else if (votePlatform === 'youtube') {
-      if (!googleToken) { $('ballotCard').style.display = 'none'; return; }
+      if (!googleToken) { resetPicks(); return; }
       url = `/api/my-ballot?platform=youtube&idToken=${encodeURIComponent(googleToken)}`;
     } else {
       const name = (localStorage.getItem('acct:' + votePlatform) || '').trim();
-      if (!name) { $('ballotCard').style.display = 'none'; return; }
+      if (!name) { resetPicks(); return; }
       url = `/api/my-ballot?platform=${votePlatform}&accountName=${encodeURIComponent(name)}`;
     }
     const res = await fetch(url);
     const data = await res.json();
-    if (data.ballot) showBallot(data.ballot);
-    else $('ballotCard').style.display = 'none';
+    const ballots = data.ballots || (data.ballot ? [data.ballot] : []);
+    if (ballots.length) showBallots(ballots);
+    else { $('ballotCard').style.display = 'none'; $('voteCard').style.display = ''; }
   } catch (e) { /* ignore */ }
 }
-function showBallot(b) {
-  currentBallot = b;
+function ballotLine(b) {
   const s = STATE_MAP[b.stateCode] || { zh: b.stateName, name: b.stateName, es: b.stateName };
-  $('ballotText').textContent = `${platformLabel(b.platform) || PLATFORM_LABEL[b.platform]} · ${b.displayName || ''} · ${stateName(b.stateCode)} ${s.name}（${b.stateCode}）· ${b.choice === 'safe' ? t('choiceSafe') : t('choiceDanger')} · ${b.createdAt || ''}`;
-  $('verifiedBadge').style.display = b.verified ? '' : 'none';
-  $('ballotCard').style.display = '';
-  $('voteCard').style.display = 'none';
+  return `${platformLabel(b.platform) || PLATFORM_LABEL[b.platform]} · ${b.displayName || ''} · ${stateName(b.stateCode)} ${s.name}（${b.stateCode}）· ${b.choice === 'safe' ? t('choiceSafe') : t('choiceDanger')} · ${b.createdAt || ''}`;
 }
+function showBallots(ballots) {
+  myBallots = ballots || [];
+  safeBallot = myBallots.find((b) => b.choice === 'safe') || null;
+  dangerBallot = myBallots.find((b) => b.choice === 'danger') || null;
+  // Locked picks stay visible on the map/list but cannot be re-picked.
+  if (safeBallot) safeState = safeBallot.stateCode;
+  if (dangerBallot) dangerState = dangerBallot.stateCode;
+  activePick = safeBallot ? 'danger' : 'safe';
+  if (dangerBallot && !safeBallot) activePick = 'safe';
+  $('ballotText').textContent = myBallots.map(ballotLine).join('； ');
+  $('verifiedBadge').style.display = myBallots.some((b) => b.verified) ? '' : 'none';
+  $('ballotCard').style.display = '';
+  // Vote card stays open while a category is still uncast (separate voting);
+  // it hides only once both categories are locked.
+  $('voteCard').style.display = (safeBallot && dangerBallot) ? 'none' : '';
+  updateSelInfo();
+  paintMap();
+}
+// Back-compat name used by older call sites.
+function showBallot(b) { showBallots(b ? [b] : []); }
 
 $('btnVote').onclick = async () => {
   const m = $('voteMsg');
-  if (!selectedState) { msg(m, t('pickState'), 'err'); return; }
-  if (!choice) { msg(m, t('pickChoice'), 'err'); return; }
-  const body = { platform: votePlatform, state: selectedState, choice };
+  const votes = newPicks();
+  if (!votes.length) { msg(m, t('pickState'), 'err'); return; }
+  if (safeState && dangerState && safeState === dangerState) { msg(m, t('sameState'), 'err'); return; }
+  const body = { platform: votePlatform, votes };
   if (votePlatform === 'facebook') {
     if (!fbToken) { msg(m, t('loginFbFirst'), 'err'); return; }
     body.accessToken = fbToken;
@@ -787,11 +886,12 @@ $('btnVote').onclick = async () => {
     const res = await fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) {
-      if (data.ballot) showBallot(data.ballot);
+      if (data.ballots) showBallots(data.ballots);
+      else if (data.ballot) showBallots([data.ballot]);
       msg(m, translateServerMsg(data.message || data.error) || t('voteFailed'), 'err');
       return;
     }
-    showBallot(data.ballot);
+    showBallots(data.ballots || (data.ballot ? [data.ballot] : []));
     msg(m, t('voteOk'), 'ok');
     loadResults();
   } catch (e) {

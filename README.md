@@ -1,7 +1,7 @@
 # 美国安全投票地图 — 独立部署版
 
 Muse 里做的投票站带后端保存，没法直接分享出公开链接，所以这里是
-从零重建的独立版：同样的行为（美国地图投票、一平台账号一票、投完
+从零重建的独立版：同样的行为（美国地图投票、每平台账号两票、投完
 锁定、Facebook 登录核对），可以部署到 Railway 拿公开域名，再回 Meta
 后台填域名接通 Facebook 登录。
 
@@ -11,8 +11,11 @@ Muse 里做的投票站带后端保存，没法直接分享出公开链接，所
   不存在时用本地 SQLite 文件（`./data/votes.db`，用 Node 内置
   `node:sqlite`，没有才用 `data/votes.json` 兜底；`better-sqlite3` 已于
   2026-12-09 从依赖中移除，因为它的原生构建在 Railway 上编不过）
-- 一票锁定：数据库 `UNIQUE(platform, account_key)` 约束；**没有**
-  修改、撤回接口
+- 一票锁定：数据库 `UNIQUE(platform, account_key, choice)` 约束——每平台
+  账号可投两票，一票最安全、一票最危险，可以一次投完，也可以先投一票、
+  以后再补另一票；每类票各锁一次，**没有**修改、撤回接口；同一个州不能
+  同时被同一账号投最安全又最危险。旧的一票规则下已投的票（如加州最安全）
+  迁移后保留，仍可补投另一类。
 - Facebook App ID：`1177882588071498`（默认写在代码里，可用环境变量
   `FACEBOOK_APP_ID` 覆盖）；App Secret 只从环境变量
   `FACEBOOK_APP_SECRET` 读，**绝不写进代码、绝不打印进日志**
@@ -88,9 +91,13 @@ Railway 免费版：$0/月、每月 $5 额度、不用信用卡，服务闲置 5
 - `GET /api/auth-config` — `{ facebookAppId, facebookReady }`
 - `GET /api/results?view=all|tiktok|x|facebook|youtube` — 每州 safe/danger
   票数 + 各平台票数合计
-- `POST /api/vote` — `{ platform, state, choice, accountName?, accessToken? }`
-  Facebook 必须带 `accessToken`，否则 401；重复投票 409 `already_voted`
+- `POST /api/vote` — 单票 `{ platform, state, choice, accountName?, accessToken? }`，
+  或一对 `{ platform, votes: [{ state, choice }, { state, choice }], … }`，
+  或 `{ platform, safeState, dangerState, … }`（一次投完或只投其中一类都行）
+  Facebook 必须带 `accessToken`，否则 401；同一类重复投票 409 `already_voted`；
+  同一州两类都投 400 `same_state`
 - `GET /api/my-ballot?platform=…&accountName=…`（Facebook 用 `accessToken`）
+  → `{ ballots: […], ballot: … }`，最多两票
 - `POST /api/verify-facebook` — `{ accessToken }` → `{ id, name }`
 
 ## 公开版更新（2026-12-09）：三语界面 + Google 登录
@@ -130,6 +137,20 @@ Railway 免费版：$0/月、每月 $5 额度、不用信用卡，服务闲置 5
 - `POST /api/vote` — YouTube 必须带 `idToken`，否则 401；TikTok / X
   仍为 `accountName`
 - `GET /api/my-ballot` — YouTube 用 `idToken`
+
+## 成对投票更新（2026-12-09）：同时投 + 分开投都可以
+
+- 规则：每平台账号两票，一票最安全、一票最危险。页面先点「✅ 最安全」
+  选州，选完自动切到「⚠️ 最危险」再选一州，点「同时投出两票」一次投完；
+  也可以只选一类、点「投出这一票」，以后回来再补另一类。
+- 每类票各锁一次：投过最安全后不能改最安全，但仍能补投最危险，反之亦然；
+  两类都投完投票卡才收起，只投一类时投票卡和已锁定票同时显示。
+- 同一个州不能同时是最安全又是最危险，前后端都拦（400 `same_state`）。
+- 数据库约束从 `UNIQUE(platform, account_key)` 改为
+  `UNIQUE(platform, account_key, choice)`；Postgres 用 `DO` 块迁移、
+  SQLite 重建表迁移，旧票保留。本地实测：同时投 CA 安全 + TX 危险成功；
+  分开投先 CA 安全、后补 FL 危险成功；同类重投 409、原票不变；同州两类
+  400 拒绝。
 
 ## 本地实测结果（2026-12-09，SQLite）
 

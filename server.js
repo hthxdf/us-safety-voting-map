@@ -1,8 +1,12 @@
 // US safety voting map — standalone backend.
 // Node.js + Express. Postgres when DATABASE_URL is set (Railway one-click
 // Postgres), otherwise a local SQLite file, so it runs locally with no setup.
-// One vote per platform account, enforced by a UNIQUE(platform, account_key)
-// constraint; there is deliberately no edit / withdraw endpoint.
+// Paired voting: one platform account can cast TWO ballots — one 'safe'
+// and one 'danger' — either together in one submit or separately (one now,
+// the other later). Each category is locked independently by
+// UNIQUE(platform, account_key, choice); there is deliberately no edit /
+// withdraw endpoint. The same state cannot be voted both safest and most
+// dangerous by the same account.
 //
 // Local SQLite is tried in this order, so the app starts anywhere:
 //   1. better-sqlite3 (optional; only tried if installed locally — it is NOT
@@ -117,8 +121,20 @@ async function dbInit() {
         verified BOOLEAN NOT NULL DEFAULT FALSE,
         display_name TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        UNIQUE (platform, account_key)
+        UNIQUE (platform, account_key, choice)
       )`);
+    // Migration from the old one-ballot rule UNIQUE(platform, account_key):
+    // drop the old constraint if it still exists, add the per-choice one.
+    // This preserves the existing production vote (e.g. huang's CA safe).
+    await pgPool.query(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'votes_platform_account_key_key') THEN
+          ALTER TABLE votes DROP CONSTRAINT votes_platform_account_key_key;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'votes_platform_account_key_choice_key') THEN
+          ALTER TABLE votes ADD CONSTRAINT votes_platform_account_key_choice_key UNIQUE (platform, account_key, choice);
+        END IF;
+      END $$`);
     return;
   }
   const dataDir = path.join(__dirname, 'data');
@@ -137,8 +153,29 @@ async function dbInit() {
         verified INTEGER NOT NULL DEFAULT 0,
         display_name TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE (platform, account_key)
+        UNIQUE (platform, account_key, choice)
       )`);
+    // Migration from the old UNIQUE(platform, account_key): SQLite cannot
+    // drop a constraint, so rebuild the table if the old shape is present.
+    try {
+      const row = sqlite.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='votes'").get();
+      if (row && row.sql && /UNIQUE\s*\(\s*platform\s*,\s*account_key\s*\)/i.test(row.sql)) {
+        sqlite.exec(`
+          CREATE TABLE votes_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            platform TEXT NOT NULL, account_key TEXT NOT NULL,
+            state_code TEXT NOT NULL, state_name TEXT NOT NULL,
+            choice TEXT NOT NULL CHECK (choice IN ('safe','danger')),
+            verified INTEGER NOT NULL DEFAULT 0, display_name TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (platform, account_key, choice)
+          );
+          INSERT INTO votes_new (id, platform, account_key, state_code, state_name, choice, verified, display_name, created_at)
+            SELECT id, platform, account_key, state_code, state_name, choice, verified, display_name, created_at FROM votes;
+          DROP TABLE votes;
+          ALTER TABLE votes_new RENAME TO votes;`);
+      }
+    } catch (e) { /* fresh table already has the new shape; nothing to migrate */ }
   } else {
     dbKind = 'json-file';
     jsonStore = openJsonStore(path.join(dataDir, 'votes.json'));
@@ -159,22 +196,35 @@ function rowToBallot(r) {
   };
 }
 
-async function dbGetBallot(platform, accountKey) {
+async function dbGetBallots(platform, accountKey) {
   if (dbKind === 'postgres') {
     const { rows } = await pgPool.query(
-      'SELECT * FROM votes WHERE platform = $1 AND account_key = $2', [platform, accountKey]);
-    return rowToBallot(rows[0]);
+      'SELECT * FROM votes WHERE platform = $1 AND account_key = $2 ORDER BY choice', [platform, accountKey]);
+    return rows.map(rowToBallot);
   }
   if (jsonStore) {
-    return rowToBallot(jsonStore.rows.find((r) => r.platform === platform && r.account_key === accountKey));
+    return jsonStore.rows.filter((r) => r.platform === platform && r.account_key === accountKey).map(rowToBallot);
   }
-  const row = sqlite.prepare(
-    'SELECT * FROM votes WHERE platform = ? AND account_key = ?').get(platform, accountKey);
-  return rowToBallot(row);
+  const rows = sqlite.prepare(
+    'SELECT * FROM votes WHERE platform = ? AND account_key = ? ORDER BY choice').all(platform, accountKey);
+  return rows.map(rowToBallot);
+}
+
+async function dbGetBallot(platform, accountKey, choice) {
+  const ballots = await dbGetBallots(platform, accountKey);
+  if (choice) return ballots.find((b) => b.choice === choice) || null;
+  return ballots[0] || null;
 }
 
 async function dbInsertVote(v) {
-  // Returns {ballot} on success, or {alreadyVoted:true, ballot} on conflict.
+  // Returns {ballot} on success, {alreadyVoted:true, ballot} if this
+  // category was already cast, or {sameState:true, ballot} if the same
+  // account already voted this state in the opposite category.
+  const existing = await dbGetBallots(v.platform, v.accountKey);
+  const sameChoice = existing.find((b) => b.choice === v.choice);
+  if (sameChoice) return { alreadyVoted: true, ballot: sameChoice };
+  const oppositeSameState = existing.find((b) => b.choice !== v.choice && b.stateCode === v.stateCode);
+  if (oppositeSameState) return { sameState: true, ballot: oppositeSameState };
   if (dbKind === 'postgres') {
     try {
       const { rows } = await pgPool.query(
@@ -183,14 +233,11 @@ async function dbInsertVote(v) {
         [v.platform, v.accountKey, v.stateCode, v.stateName, v.choice, v.verified, v.displayName || null]);
       return { ballot: rowToBallot(rows[0]) };
     } catch (e) {
-      if (e.code === '23505') return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey) };
+      if (e.code === '23505') return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey, v.choice) };
       throw e;
     }
   }
   if (jsonStore) {
-    if (jsonStore.rows.some((r) => r.platform === v.platform && r.account_key === v.accountKey)) {
-      return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey) };
-    }
     const row = {
       id: jsonStore.rows.length + 1,
       platform: v.platform, account_key: v.accountKey, state_code: v.stateCode,
@@ -210,10 +257,23 @@ async function dbInsertVote(v) {
     return { ballot: rowToBallot(row) };
   } catch (e) {
     if (String(e.code) === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE constraint failed/.test(String(e.message))) {
-      return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey) };
+      return { alreadyVoted: true, ballot: await dbGetBallot(v.platform, v.accountKey, v.choice) };
     }
     throw e;
   }
+}
+
+async function dbInsertVotes(list) {
+  // Insert a pair (or a single) after validating the whole request first,
+  // so a same-state pair never leaves a half-cast ballot behind.
+  const inserted = [], already = [], sameState = [];
+  for (const v of list) {
+    const r = await dbInsertVote(v);
+    if (r.ballot && !r.alreadyVoted && !r.sameState) inserted.push(r.ballot);
+    else if (r.alreadyVoted) already.push(r.ballot);
+    else if (r.sameState) sameState.push(r.ballot);
+  }
+  return { inserted, already, sameState };
 }
 
 async function dbResults(view) {
@@ -348,11 +408,38 @@ app.post('/api/vote', async (req, res) => {
   try {
     const b = req.body || {};
     const platform = String(b.platform || '').toLowerCase();
-    const stateCode = String(b.state || b.stateCode || '').toUpperCase();
-    const choice = String(b.choice || '').toLowerCase();
     if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
-    if (!STATE_BY_CODE[stateCode]) return res.status(400).json({ error: '州无效' });
-    if (choice !== 'safe' && choice !== 'danger') return res.status(400).json({ error: '请选择 最安全 或 最危险' });
+    // Accept three shapes (all mean the same ballots):
+    //   single: { state, choice }
+    //   pair:   { votes: [{ state, choice }, ...] }
+    //   pair:   { safeState, dangerState }
+    let requested = [];
+    if (Array.isArray(b.votes) && b.votes.length) {
+      requested = b.votes.map((x) => ({
+        stateCode: String(x.state || x.stateCode || '').toUpperCase(),
+        choice: String(x.choice || '').toLowerCase(),
+      }));
+    } else if (b.safeState || b.dangerState) {
+      if (b.safeState) requested.push({ stateCode: String(b.safeState).toUpperCase(), choice: 'safe' });
+      if (b.dangerState) requested.push({ stateCode: String(b.dangerState).toUpperCase(), choice: 'danger' });
+    } else {
+      requested = [{
+        stateCode: String(b.state || b.stateCode || '').toUpperCase(),
+        choice: String(b.choice || '').toLowerCase(),
+      }];
+    }
+    for (const r of requested) {
+      if (!STATE_BY_CODE[r.stateCode]) return res.status(400).json({ error: '州无效' });
+      if (r.choice !== 'safe' && r.choice !== 'danger') return res.status(400).json({ error: '请选择 最安全 或 最危险' });
+    }
+    if (new Set(requested.map((r) => r.choice)).size !== requested.length) {
+      return res.status(400).json({ error: '同一类票一次只能投一个州' });
+    }
+    const safeReq = requested.find((r) => r.choice === 'safe');
+    const dangerReq = requested.find((r) => r.choice === 'danger');
+    if (safeReq && dangerReq && safeReq.stateCode === dangerReq.stateCode) {
+      return res.status(400).json({ error: 'same_state', message: '同一个州不能同时是最安全又是最危险，请换一个州' });
+    }
 
     let accountKey, displayName, verified;
     if (platform === 'facebook') {
@@ -376,14 +463,18 @@ app.post('/api/vote', async (req, res) => {
       verified = false;
     }
 
-    const result = await dbInsertVote({
-      platform, accountKey, stateCode, stateName: STATE_BY_CODE[stateCode].name,
-      choice, verified, displayName,
-    });
-    if (result.alreadyVoted) {
-      return res.status(409).json({ error: 'already_voted', message: '该账号已投过一票，不能更改', ballot: result.ballot });
+    const result = await dbInsertVotes(requested.map((r) => ({
+      platform, accountKey, stateCode: r.stateCode, stateName: STATE_BY_CODE[r.stateCode].name,
+      choice: r.choice, verified, displayName,
+    })));
+    const ballots = await dbGetBallots(platform, accountKey);
+    if (result.sameState.length && !result.inserted.length) {
+      return res.status(400).json({ error: 'same_state', message: '同一个州不能同时是最安全又是最危险，请换一个州', ballots, ballot: result.sameState[0] });
     }
-    res.json({ ok: true, ballot: result.ballot });
+    if (!result.inserted.length && result.already.length) {
+      return res.status(409).json({ error: 'already_voted', message: '该账号这一类已经投过，不能更改', ballots, ballot: result.already[0] });
+    }
+    res.json({ ok: true, ballots, ballot: result.inserted[0] || result.already[0] || null, inserted: result.inserted, alreadyVoted: result.already });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || '投票失败' });
   }
@@ -405,7 +496,8 @@ app.get('/api/my-ballot', async (req, res) => {
       if (!name) return res.status(400).json({ error: '请填写账号名' });
       accountKey = name;
     }
-    res.json({ ballot: await dbGetBallot(platform, accountKey) });
+    const ballots = await dbGetBallots(platform, accountKey);
+    res.json({ ballots, ballot: ballots[0] || null });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || '查询失败' });
   }

@@ -24,6 +24,7 @@
   #map { width: 100%; height: auto; display: block; }
   #map path { stroke: #fff; stroke-width: 1; cursor: pointer; }
   #map path.selected { stroke: #16233f; stroke-width: 3; }
+  #map text.state-label { font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; paint-order: stroke; stroke: rgba(255,255,255,.9); stroke-width: 3px; }
   #mapFallback { display: none; background: #fff8e1; border: 1px solid #f0d48a; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 10px; }
   .states { display: flex; flex-wrap: wrap; gap: 6px; }
   .states button { border: 1px solid #cbd2dc; background: #fff; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
@@ -415,18 +416,45 @@ function renderStateList() {
 }
 
 // ---------- map ----------
-function project(lon, lat) {
+function project(lon, lat, code) {
   // Simple equirectangular projection for the continental US + AK/HI (approx).
-  return [((lon + 125) / 60) * 960, ((50 - lat) / 30) * 600];
+  let x = ((lon + 125) / 60) * 960;
+  let y = ((50 - lat) / 30) * 600;
+  // Alaska and Hawaii fall outside the continental frame; draw them as
+  // insets at the bottom-left so every state is visible on the map.
+  if (code === 'AK') { x = (x + 864) * 0.35 + 20; y = (y + 430) * 0.35 + 445; }
+  else if (code === 'HI') { x = x + 880; y = y - 30; }
+  return [x, y];
 }
-function ringToPath(ring) {
-  return ring.map((pt, i) => `${i === 0 ? 'M' : 'L'}${project(pt[0], pt[1]).map(n => n.toFixed(1)).join(',')}`).join(' ') + ' Z';
+function ringToPath(ring, code) {
+  return ring.map((pt, i) => `${i === 0 ? 'M' : 'L'}${project(pt[0], pt[1], code).map(n => n.toFixed(1)).join(',')}`).join(' ') + ' Z';
 }
-function geomToPath(geom) {
-  if (geom.type === 'Polygon') return geom.coordinates.map(ringToPath).join(' ');
-  if (geom.type === 'MultiPolygon') return geom.coordinates.map(poly => poly.map(ringToPath).join(' ')).join(' ');
+function geomToPath(geom, code) {
+  if (geom.type === 'Polygon') return geom.coordinates.map(r => ringToPath(r, code)).join(' ');
+  if (geom.type === 'MultiPolygon') return geom.coordinates.map(poly => poly.map(r => ringToPath(r, code)).join(' ')).join(' ');
   return '';
 }
+// Centroid of the largest polygon (projected coords), for the state label.
+function geomCentroid(geom, code) {
+  const polys = geom.type === 'Polygon' ? [geom.coordinates]
+    : geom.type === 'MultiPolygon' ? geom.coordinates : [];
+  let best = null, bestArea = -1;
+  for (const poly of polys) {
+    const pts = poly[0].map(pt => project(pt[0], pt[1], code));
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length];
+      const cross = x1 * y2 - x2 * y1;
+      a += cross; cx += (x1 + x2) * cross; cy += (y1 + y2) * cross;
+    }
+    a /= 2;
+    if (Math.abs(a) > bestArea && a !== 0) { bestArea = Math.abs(a); best = [cx / (6 * a), cy / (6 * a)]; }
+  }
+  return best;
+}
+// Tiny states whose 2-letter label would not fit inside the shape:
+// nudge the label just outside it (white halo keeps it readable).
+const LABEL_NUDGE = { RI: [18, -2], DE: [22, 0], DC: [24, 14] };
 async function loadMap() {
   const urls = [
     'https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/data/geojson/us-states.json',
@@ -443,13 +471,24 @@ async function loadMap() {
         const code = stateCodeFromName(f.properties && f.properties.name);
         if (!code) continue;
         const p = document.createElementNS(ns, 'path');
-        p.setAttribute('d', geomToPath(f.geometry));
+        p.setAttribute('d', geomToPath(f.geometry, code));
         p.dataset.code = code;
         p.addEventListener('click', () => selectState(code));
         const titleEl = document.createElementNS(ns, 'title');
         titleEl.textContent = stateName(code) + ' ' + STATE_MAP[code].name;
         p.appendChild(titleEl);
         svg.appendChild(p);
+        const c = geomCentroid(f.geometry, code);
+        if (c) {
+          const nudge = LABEL_NUDGE[code] || [0, 0];
+          const label = document.createElementNS(ns, 'text');
+          label.setAttribute('x', (c[0] + nudge[0]).toFixed(1));
+          label.setAttribute('y', (c[1] + nudge[1]).toFixed(1));
+          label.setAttribute('class', 'state-label');
+          label.dataset.code = code;
+          label.textContent = code;
+          svg.appendChild(label);
+        }
       }
       paintMap();
       return;
@@ -482,6 +521,10 @@ function paintMap() {
     const s = byCode[p.dataset.code];
     if (s) p.setAttribute('fill', colorFor(s.safe, s.danger));
     p.classList.toggle('selected', p.dataset.code === selectedState);
+  }
+  for (const l of document.querySelectorAll('#map text.state-label')) {
+    const s = byCode[l.dataset.code];
+    l.setAttribute('fill', s && (s.safe + s.danger) > 0 ? '#fff' : '#333');
   }
   for (const b of $('stateList').children) {
     const s = byCode[b.dataset.code];

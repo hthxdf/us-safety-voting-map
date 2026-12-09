@@ -341,7 +341,7 @@ async function loginWithFacebook() {
     const resp = await new Promise((resolve) => {
       let done = false;
       const timer = setTimeout(() => { if (!done) { done = true; resolve({ timeout: true }); } }, 60000);
-      FB.login((r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } }, { scope: 'public_profile,email' });
+      FB.login((r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } }, { scope: 'public_profile' });
     });
     if (resp.timeout) { msg(m, 'Facebook 弹窗 60 秒没有回应：请确认浏览器允许本站弹窗，并确认 Meta 后台已把本站域名加进应用域名和 JSSDK 允许的网域。', 'err'); return; }
     if (!resp.authResponse || !resp.authResponse.accessToken) { msg(m, 'Facebook 登录未完成或被取消。', 'err'); return; }

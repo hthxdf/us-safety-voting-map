@@ -7,9 +7,12 @@
 <style>
   * { box-sizing: border-box; }
   body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; background: #f6f7f9; color: #222; }
-  header { background: #16233f; color: #fff; padding: 18px 20px; }
+  header { background: #16233f; color: #fff; padding: 18px 20px; position: relative; }
   header h1 { margin: 0 0 4px; font-size: 22px; }
   header p { margin: 0; opacity: .85; font-size: 14px; }
+  .lang-switch { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
+  .lang-switch button { background: transparent; border: 1px solid rgba(255,255,255,.55); color: #fff; border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .lang-switch button.active { background: #fff; color: #16233f; border-color: #fff; }
   main { max-width: 980px; margin: 0 auto; padding: 16px; }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
   .tabs button { border: 1px solid #cbd2dc; background: #fff; border-radius: 20px; padding: 8px 16px; cursor: pointer; font-size: 14px; }
@@ -34,6 +37,8 @@
   input[type=text] { width: 100%; padding: 10px; font-size: 15px; border: 1px solid #cbd2dc; border-radius: 8px; }
   .btn-primary { background: #1877f2; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; font-size: 15px; cursor: pointer; }
   .btn-primary:disabled { opacity: .6; cursor: default; }
+  .btn-google { background: #fff; color: #1f1f1f; border: 1px solid #747775; border-radius: 8px; padding: 12px 18px; font-size: 15px; cursor: pointer; }
+  .btn-google:disabled { opacity: .6; cursor: default; }
   .btn-vote { background: #16233f; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; font-size: 16px; cursor: pointer; width: 100%; margin-top: 12px; }
   .btn-vote:disabled { opacity: .6; cursor: default; }
   .msg { margin-top: 10px; font-size: 14px; min-height: 20px; }
@@ -51,26 +56,28 @@
 </head>
 <body>
 <header>
-  <h1>🗺️ 美国安全投票地图</h1>
-  <p>选一个州，投它 最安全 还是 最危险。每个平台账号只有一票，投完锁定，不能更改。</p>
+  <div class="lang-switch" id="langSwitch"></div>
+  <h1 id="siteTitle">🗺️ 美国安全投票地图</h1>
+  <p id="siteSubtitle">选一个州，投它 最安全 还是 最危险。每个平台账号只有一票，投完锁定，不能更改。</p>
 </header>
 <main>
   <div class="tabs" id="tabs"></div>
 
   <div class="card">
-    <h2>美国地图 <span class="legend"><span class="sw" style="background:#2e7d32"></span>偏安全<span class="sw" style="background:#c62828"></span>偏危险<span class="sw" style="background:#e8e8e8"></span>暂无投票</span></h2>
+    <h2><span id="mapTitle">美国地图</span> <span class="legend"><span class="sw" style="background:#2e7d32"></span><span id="legSafe">偏安全</span><span class="sw" style="background:#c62828"></span><span id="legDanger">偏危险</span><span class="sw" style="background:#e8e8e8"></span><span id="legNone">暂无投票</span></span></h2>
     <div id="mapFallback">地图边界加载失败，可能是网络打不开地图数据。下面的州列表一样可以投票。</div>
     <svg id="map" viewBox="0 0 960 600" role="img" aria-label="美国地图"></svg>
-    <p class="note">点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。</p>
+    <p class="note" id="mapNote">点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。</p>
   </div>
 
   <div class="card">
-    <h2>州列表</h2>
+    <h2 id="stateListTitle">州列表</h2>
     <div class="states" id="stateList"></div>
   </div>
 
   <div class="card" id="voteCard">
-    <h2>投票</h2>
+    <h2 id="voteTitle">投票</h2>
+    <div class="tabs" id="votePlatforms" style="margin-top:0"></div>
     <p id="selInfo">还没有选州。请先在地图或列表里点一个州。</p>
     <div class="choice-row">
       <button id="btnSafe" type="button">✅ 最安全</button>
@@ -82,80 +89,329 @@
   </div>
 
   <div class="card locked" id="ballotCard" style="display:none">
-    <h2>已锁定的一票 <span class="badge" id="verifiedBadge" style="display:none">已通过 Facebook 登录验证</span></h2>
+    <h2><span id="lockedTitle">已锁定的一票</span> <span class="badge" id="verifiedBadge" style="display:none">已通过平台登录验证</span></h2>
     <p id="ballotText"></p>
-    <p class="note">这一票已经锁死，没有修改或撤回入口。换平台、换账号可以按各平台各算各的规则再投。</p>
+    <p class="note" id="lockedNote">这一票已经锁死，没有修改或撤回入口。换平台、换账号可以按各平台各算各的规则再投。</p>
   </div>
 
   <div class="card">
-    <h2>榜单</h2>
+    <h2 id="leaderboardTitle">榜单</h2>
     <p class="totals" id="totals"></p>
     <div class="rank">
-      <div><h3>最安全 Top 5</h3><ol id="rankSafe"></ol></div>
-      <div><h3>最危险 Top 5</h3><ol id="rankDanger"></ol></div>
+      <div><h3 id="rankSafeTitle">最安全 Top 5</h3><ol id="rankSafe"></ol></div>
+      <div><h3 id="rankDangerTitle">最危险 Top 5</h3><ol id="rankDanger"></ol></div>
     </div>
   </div>
 
   <div class="card">
-    <h2>计票说明</h2>
-    <p class="note">TikTok / X / Facebook / YouTube 各算各的：同一个平台账号一票，不跨平台去重。Facebook 必须先用 Facebook 登录，后端用 Facebook 发回的账号 ID 锁票；TikTok、X、YouTube 目前仍是填账号名计票（verified=false），页面上已写明，正式运营需接各平台登录。</p>
+    <h2 id="countTitle">计票说明</h2>
+    <p class="note" id="countNote">TikTok / X / Facebook / YouTube 各算各的：同一个平台账号一票，不跨平台去重。Facebook 必须先用 Facebook 登录，YouTube 必须先用 Google 登录，后端用平台发回的账号 ID 锁票；TikTok、X 目前仍是填账号名计票（verified=false），正式运营需接各平台登录。</p>
   </div>
 </main>
 
 <script>
+// ---------- i18n: zh / en / es, auto-detected from the browser, switchable ----------
+const I18N = {
+zh: {
+  title: '美国安全投票地图',
+  subtitle: '选一个州，投它 最安全 还是 最危险。每个平台账号只有一票，投完锁定，不能更改。',
+  tabAll: '全部合计', mapTitle: '美国地图', legSafe: '偏安全', legDanger: '偏危险', legNone: '暂无投票',
+  mapFallback: '地图边界加载失败，可能是网络打不开地图数据。下面的州列表一样可以投票。',
+  mapNote: '点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。',
+  mapAria: '美国地图', stateList: '州列表', vote: '投票',
+  noState: '还没有选州。请先在地图或列表里点一个州。',
+  selected: '已选：{name}（{code}）',
+  safest: '✅ 最安全', mostDangerous: '⚠️ 最危险',
+  confirmVote: '确认投票（一票锁定，不可更改）',
+  lockedTitle: '已锁定的一票', verifiedBadge: '已通过平台登录验证',
+  lockedNote: '这一票已经锁死，没有修改或撤回入口。换平台、换账号可以按各平台各算各的规则再投。',
+  leaderboard: '榜单',
+  totals: '全部合计 {all} 票 · TikTok {t} · X {x} · Facebook {f} · YouTube {y}',
+  rankSafe: '最安全 Top 5', rankDanger: '最危险 Top 5', noVotes: '暂无投票',
+  rankSafeItem: '{name} {code}：安全 {safe} / 危险 {danger}',
+  rankDangerItem: '{name} {code}：危险 {danger} / 安全 {safe}',
+  countTitle: '计票说明',
+  countNote: 'TikTok / X / Facebook / YouTube 各算各的：同一个平台账号一票，不跨平台去重。Facebook 必须先用 Facebook 登录，YouTube 必须先用 Google 登录，后端用平台发回的账号 ID 锁票；TikTok、X 目前仍是填账号名计票（verified=false），正式运营需接各平台登录。',
+  fbNote: 'Facebook 必须先登录，后端用 Facebook 发回的账号 ID 锁票，一人一票。',
+  fbLogin: '用 Facebook 登录', fbLoggedIn: '已登录：{name}（点此重新登录）',
+  fbOpening: '正在打开 Facebook 登录…', fbLoading: '正在加载 Facebook 登录组件…', fbWaiting: '等待 Facebook 弹出窗口…',
+  fbTimeout: 'Facebook 弹窗 60 秒没有回应：请确认浏览器允许本站弹窗，并确认 Meta 后台已把本站域名加进应用域名和 JSSDK 允许的网域。',
+  fbCancelled: 'Facebook 登录未完成或被取消。', fbNoAppId: '本站还没有配 Facebook App ID。',
+  fbSdkBlocked: 'Facebook 登录组件一直加载不出来——多半是当前网络连不上 Facebook（connect.facebook.net 打不开，在中国大陆需要先连上能访问 Facebook 的网络）。处理好后点按钮重试即可。',
+  fbSdkFailed: 'Facebook 登录组件加载失败（connect.facebook.net 打不开），请确认网络能访问 Facebook 后重试。',
+  fbVerified: '已通过 Facebook 登录验证：{name}', fbFailed: 'Facebook 登录失败',
+  googleNote: 'YouTube 必须先用 Google 登录，后端用 Google 发回的账号 ID 锁票，一人一票。',
+  googleLogin: '用 Google 登录', googleLoggedIn: '已登录：{name}（点此换账号）',
+  googleOpening: '正在打开 Google 登录…', googleLoading: '正在加载 Google 登录组件…', googleWaiting: '等待 Google 登录…',
+  googleTimeout: 'Google 登录 60 秒没有回应：请确认浏览器允许本站弹窗。',
+  googleCancelled: 'Google 登录未完成或被取消。', googleNoClient: '本站还没有配 Google Client ID。',
+  googleSdkBlocked: 'Google 登录组件一直加载不出来——多半是当前网络连不上 Google（accounts.google.com 打不开，在中国大陆需要先连上能访问 Google 的网络）。处理好后点按钮重试即可。',
+  googleSdkFailed: 'Google 登录组件加载失败（accounts.google.com 打不开），请确认网络能访问 Google 后重试。',
+  googleVerified: '已通过 Google 登录验证：{name}', googleFailed: 'Google 登录失败',
+  typedLabel: '你的 {platform} 账号名', typedPlaceholder: '例如 @yourname',
+  typedNote: '注意：{platform} 目前仍是填账号名计票（verified=false），未接平台登录；正式运营需接各平台登录后才算数。',
+  pickState: '请先选一个州。', pickChoice: '请选择 最安全 或 最危险。',
+  loginFbFirst: '请先点「用 Facebook 登录」。', loginGoogleFirst: '请先点「用 Google 登录」。',
+  enterAccount: '请填写账号名。', submitting: '正在提交…',
+  voteOk: '投票成功，已锁定。', networkError: '网络错误，投票未提交。', voteFailed: '投票失败',
+  alreadyVoted: '该账号已投过一票，不能更改',
+  choiceSafe: '最安全', choiceDanger: '最危险',
+},
+en: {
+  title: 'US Safety Voting Map',
+  subtitle: 'Pick a state and vote it the safest or the most dangerous. One vote per platform account — locked after voting, no changes.',
+  tabAll: 'All combined', mapTitle: 'US Map', legSafe: 'Leaning safe', legDanger: 'Leaning dangerous', legNone: 'No votes yet',
+  mapFallback: 'Map boundaries failed to load — the map data may be unreachable from your network. You can still vote from the state list below.',
+  mapNote: 'Click a state on the map or pick from the list below. Colors follow the safety index for this platform (or the combined total): more safe votes lean green, more danger votes lean red.',
+  mapAria: 'US map', stateList: 'State List', vote: 'Vote',
+  noState: 'No state selected yet. Pick one on the map or in the list first.',
+  selected: 'Selected: {name} ({code})',
+  safest: '✅ Safest', mostDangerous: '⚠️ Most dangerous',
+  confirmVote: 'Confirm vote (one vote, locked, no changes)',
+  lockedTitle: 'Your locked vote', verifiedBadge: 'Verified with platform login',
+  lockedNote: 'This vote is locked — no edit or withdraw option. You can vote again on another platform or with another account; each platform counts separately.',
+  leaderboard: 'Leaderboard',
+  totals: 'Total {all} votes · TikTok {t} · X {x} · Facebook {f} · YouTube {y}',
+  rankSafe: 'Safest Top 5', rankDanger: 'Most Dangerous Top 5', noVotes: 'No votes yet',
+  rankSafeItem: '{name} {code}: Safe {safe} / Danger {danger}',
+  rankDangerItem: '{name} {code}: Danger {danger} / Safe {safe}',
+  countTitle: 'How votes are counted',
+  countNote: 'TikTok / X / Facebook / YouTube are counted separately: one vote per platform account, no cross-platform deduplication. Facebook requires Facebook login and YouTube requires Google login — the backend locks each vote to the account ID returned by the platform. TikTok and X still use typed account names (verified=false); full platform login is needed for official operation.',
+  fbNote: 'Facebook login is required first — the backend locks your vote to the account ID returned by Facebook, one vote per person.',
+  fbLogin: 'Log in with Facebook', fbLoggedIn: 'Logged in: {name} (click to log in again)',
+  fbOpening: 'Opening Facebook login…', fbLoading: 'Loading the Facebook login component…', fbWaiting: 'Waiting for the Facebook popup…',
+  fbTimeout: 'The Facebook popup did not respond in 60 seconds. Please allow popups for this site and confirm that Meta has this site’s domain in the app domains and the JavaScript SDK allowed domains.',
+  fbCancelled: 'Facebook login was not completed or was cancelled.', fbNoAppId: 'This site has no Facebook App ID configured yet.',
+  fbSdkBlocked: 'The Facebook login component won’t load — most likely the current network can’t reach Facebook (connect.facebook.net is unreachable; in mainland China you need a network that can access Facebook). Fix the network, then tap the button to retry.',
+  fbSdkFailed: 'Failed to load the Facebook login component (connect.facebook.net is unreachable). Please confirm your network can access Facebook and retry.',
+  fbVerified: 'Verified with Facebook login: {name}', fbFailed: 'Facebook login failed',
+  googleNote: 'Google login is required first for YouTube — the backend locks your vote to the account ID returned by Google, one vote per person.',
+  googleLogin: 'Sign in with Google', googleLoggedIn: 'Signed in: {name} (click to switch account)',
+  googleOpening: 'Opening Google sign-in…', googleLoading: 'Loading the Google sign-in component…', googleWaiting: 'Waiting for Google sign-in…',
+  googleTimeout: 'Google sign-in did not respond in 60 seconds. Please allow popups for this site.',
+  googleCancelled: 'Google sign-in was not completed or was cancelled.', googleNoClient: 'This site has no Google Client ID configured yet.',
+  googleSdkBlocked: 'The Google sign-in component won’t load — most likely the current network can’t reach Google (accounts.google.com is unreachable; in mainland China you need a network that can access Google). Fix the network, then tap the button to retry.',
+  googleSdkFailed: 'Failed to load the Google sign-in component (accounts.google.com is unreachable). Please confirm your network can access Google and retry.',
+  googleVerified: 'Verified with Google sign-in: {name}', googleFailed: 'Google sign-in failed',
+  typedLabel: 'Your {platform} account name', typedPlaceholder: 'e.g. @yourname',
+  typedNote: 'Note: {platform} still counts votes by typed account name (verified=false) — no platform login yet. Platform login is required for official operation.',
+  pickState: 'Please pick a state first.', pickChoice: 'Please choose Safest or Most dangerous.',
+  loginFbFirst: 'Please log in with Facebook first.', loginGoogleFirst: 'Please sign in with Google first.',
+  enterAccount: 'Please enter your account name.', submitting: 'Submitting…',
+  voteOk: 'Vote submitted and locked.', networkError: 'Network error — vote not submitted.', voteFailed: 'Vote failed',
+  alreadyVoted: 'This account has already voted and cannot change it',
+  choiceSafe: 'Safest', choiceDanger: 'Most dangerous',
+},
+es: {
+  title: 'Mapa de votación de seguridad en EE. UU.',
+  subtitle: 'Elige un estado y vota si es el más seguro o el más peligroso. Un voto por cuenta de plataforma; queda bloqueado y no se puede cambiar.',
+  tabAll: 'Total combinado', mapTitle: 'Mapa de EE. UU.', legSafe: 'Más seguro', legDanger: 'Más peligroso', legNone: 'Sin votos',
+  mapFallback: 'No se pudieron cargar los límites del mapa; es posible que los datos no sean accesibles desde tu red. Puedes votar con la lista de estados.',
+  mapNote: 'Haz clic en un estado del mapa o elígelo en la lista. Los colores siguen el índice de seguridad de esta plataforma (o el total combinado): más votos de seguridad, más verde; más votos de peligro, más rojo.',
+  mapAria: 'Mapa de EE. UU.', stateList: 'Lista de estados', vote: 'Votar',
+  noState: 'Aún no has elegido un estado. Elige uno en el mapa o en la lista.',
+  selected: 'Elegido: {name} ({code})',
+  safest: '✅ Más seguro', mostDangerous: '⚠️ Más peligroso',
+  confirmVote: 'Confirmar voto (un voto, bloqueado, sin cambios)',
+  lockedTitle: 'Tu voto bloqueado', verifiedBadge: 'Verificado con inicio de sesión de la plataforma',
+  lockedNote: 'Este voto está bloqueado; no se puede modificar ni retirar. Puedes votar de nuevo en otra plataforma o con otra cuenta; cada plataforma cuenta por separado.',
+  leaderboard: 'Clasificación',
+  totals: 'Total: {all} votos · TikTok {t} · X {x} · Facebook {f} · YouTube {y}',
+  rankSafe: 'Top 5 más seguros', rankDanger: 'Top 5 más peligrosos', noVotes: 'Sin votos',
+  rankSafeItem: '{name} {code}: Seguro {safe} / Peligro {danger}',
+  rankDangerItem: '{name} {code}: Peligro {danger} / Seguro {safe}',
+  countTitle: 'Cómo se cuentan los votos',
+  countNote: 'TikTok / X / Facebook / YouTube se cuentan por separado: un voto por cuenta de plataforma, sin deduplicación entre plataformas. Facebook requiere inicio de sesión con Facebook y YouTube requiere inicio de sesión con Google; el servidor bloquea cada voto con el ID de cuenta que devuelve la plataforma. TikTok y X aún usan nombres de cuenta escritos (verified=false); para la operación oficial hace falta el inicio de sesión de cada plataforma.',
+  fbNote: 'Primero debes iniciar sesión con Facebook; el servidor bloquea tu voto con el ID de cuenta que devuelve Facebook, un voto por persona.',
+  fbLogin: 'Iniciar sesión con Facebook', fbLoggedIn: 'Sesión iniciada: {name} (haz clic para volver a iniciar sesión)',
+  fbOpening: 'Abriendo el inicio de sesión de Facebook…', fbLoading: 'Cargando el componente de inicio de sesión de Facebook…', fbWaiting: 'Esperando la ventana emergente de Facebook…',
+  fbTimeout: 'La ventana emergente de Facebook no respondió en 60 segundos. Permite las ventanas emergentes de este sitio y confirma que Meta tiene el dominio del sitio en los dominios de la app y en los dominios permitidos del SDK de JavaScript.',
+  fbCancelled: 'El inicio de sesión con Facebook no se completó o se canceló.', fbNoAppId: 'Este sitio aún no tiene configurado el App ID de Facebook.',
+  fbSdkBlocked: 'El componente de inicio de sesión de Facebook no carga; probablemente la red actual no puede acceder a Facebook (connect.facebook.net no es accesible; en China continental necesitas una red que pueda acceder a Facebook). Revisa la red y vuelve a intentarlo.',
+  fbSdkFailed: 'No se pudo cargar el componente de inicio de sesión de Facebook (connect.facebook.net no es accesible). Confirma que tu red puede acceder a Facebook y vuelve a intentarlo.',
+  fbVerified: 'Verificado con Facebook: {name}', fbFailed: 'Error al iniciar sesión con Facebook',
+  googleNote: 'Para YouTube primero debes iniciar sesión con Google; el servidor bloquea tu voto con el ID de cuenta que devuelve Google, un voto por persona.',
+  googleLogin: 'Iniciar sesión con Google', googleLoggedIn: 'Sesión iniciada: {name} (haz clic para cambiar de cuenta)',
+  googleOpening: 'Abriendo el inicio de sesión de Google…', googleLoading: 'Cargando el componente de inicio de sesión de Google…', googleWaiting: 'Esperando el inicio de sesión de Google…',
+  googleTimeout: 'El inicio de sesión de Google no respondió en 60 segundos. Permite las ventanas emergentes de este sitio.',
+  googleCancelled: 'El inicio de sesión con Google no se completó o se canceló.', googleNoClient: 'Este sitio aún no tiene configurado el Client ID de Google.',
+  googleSdkBlocked: 'El componente de inicio de sesión de Google no carga; probablemente la red actual no puede acceder a Google (accounts.google.com no es accesible; en China continental necesitas una red que pueda acceder a Google). Revisa la red y vuelve a intentarlo.',
+  googleSdkFailed: 'No se pudo cargar el componente de inicio de sesión de Google (accounts.google.com no es accesible). Confirma que tu red puede acceder a Google y vuelve a intentarlo.',
+  googleVerified: 'Verificado con Google: {name}', googleFailed: 'Error al iniciar sesión con Google',
+  typedLabel: 'Tu nombre de cuenta de {platform}', typedPlaceholder: 'p. ej., @tunombre',
+  typedNote: 'Nota: {platform} aún cuenta los votos por nombre de cuenta escrito (verified=false), sin inicio de sesión de la plataforma. Para la operación oficial hace falta el inicio de sesión de cada plataforma.',
+  pickState: 'Elige primero un estado.', pickChoice: 'Elige Más seguro o Más peligroso.',
+  loginFbFirst: 'Primero inicia sesión con Facebook.', loginGoogleFirst: 'Primero inicia sesión con Google.',
+  enterAccount: 'Escribe tu nombre de cuenta.', submitting: 'Enviando…',
+  voteOk: 'Voto enviado y bloqueado.', networkError: 'Error de red; el voto no se envió.', voteFailed: 'Error al votar',
+  alreadyVoted: 'Esta cuenta ya votó y no se puede cambiar',
+  choiceSafe: 'Más seguro', choiceDanger: 'Más peligroso',
+},
+};
+const LANGS = [['zh', '中文'], ['en', 'English'], ['es', 'Español']];
+function detectLang() {
+  const saved = localStorage.getItem('lang');
+  if (saved && I18N[saved]) return saved;
+  const l = (navigator.language || 'en').toLowerCase();
+  if (l.startsWith('zh')) return 'zh';
+  if (l.startsWith('es')) return 'es';
+  return 'en';
+}
+let lang = detectLang();
+const t = (key, vars) => {
+  let s = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  if (vars) for (const k of Object.keys(vars)) s = s.split('{' + k + '}').join(vars[k]);
+  return s;
+};
+// A few server messages come back in Chinese; translate the ones users can hit.
+const SERVER_MSG = {
+  '该账号已投过一票，不能更改': 'alreadyVoted',
+  '投票失败': 'voteFailed', '平台无效': 'pickState', '州无效': 'pickState',
+  '请选择 最安全 或 最危险': 'pickChoice', '请填写账号名': 'enterAccount',
+  '查询失败': 'voteFailed', '网络错误，投票未提交。': 'networkError',
+};
+function translateServerMsg(s) {
+  if (!s) return '';
+  if (lang === 'zh') return s;
+  return t(SERVER_MSG[s] || 'voteFailed');
+}
+
+// ---------- data ----------
 const STATES = [
-  ['AL','Alabama','阿拉巴马'],['AK','Alaska','阿拉斯加'],['AZ','Arizona','亚利桑那'],['AR','Arkansas','阿肯色'],
-  ['CA','California','加利福尼亚'],['CO','Colorado','科罗拉多'],['CT','Connecticut','康涅狄格'],['DE','Delaware','特拉华'],
-  ['DC','District of Columbia','华盛顿特区'],['FL','Florida','佛罗里达'],['GA','Georgia','佐治亚'],['HI','Hawaii','夏威夷'],
-  ['ID','Idaho','爱达荷'],['IL','Illinois','伊利诺伊'],['IN','Indiana','印第安纳'],['IA','Iowa','艾奥瓦'],
-  ['KS','Kansas','堪萨斯'],['KY','Kentucky','肯塔基'],['LA','Louisiana','路易斯安那'],['ME','Maine','缅因'],
-  ['MD','Maryland','马里兰'],['MA','Massachusetts','马萨诸塞'],['MI','Michigan','密歇根'],['MN','Minnesota','明尼苏达'],
-  ['MS','Mississippi','密西西比'],['MO','Missouri','密苏里'],['MT','Montana','蒙大拿'],['NE','Nebraska','内布拉斯加'],
-  ['NV','Nevada','内华达'],['NH','New Hampshire','新罕布什尔'],['NJ','New Jersey','新泽西'],['NM','New Mexico','新墨西哥'],
-  ['NY','New York','纽约'],['NC','North Carolina','北卡罗来纳'],['ND','North Dakota','北达科他'],['OH','Ohio','俄亥俄'],
-  ['OK','Oklahoma','俄克拉何马'],['OR','Oregon','俄勒冈'],['PA','Pennsylvania','宾夕法尼亚'],['RI','Rhode Island','罗得岛'],
-  ['SC','South Carolina','南卡罗来纳'],['SD','South Dakota','南达科他'],['TN','Tennessee','田纳西'],['TX','Texas','得克萨斯'],
-  ['UT','Utah','犹他'],['VT','Vermont','佛蒙特'],['VA','Virginia','弗吉尼亚'],['WA','Washington','华盛顿'],
-  ['WV','West Virginia','西弗吉尼亚'],['WI','Wisconsin','威斯康星'],['WY','Wyoming','怀俄明'],
+  ['AL','Alabama','阿拉巴马','Alabama'],['AK','Alaska','阿拉斯加','Alaska'],['AZ','Arizona','亚利桑那','Arizona'],['AR','Arkansas','阿肯色','Arkansas'],
+  ['CA','California','加利福尼亚','California'],['CO','Colorado','科罗拉多','Colorado'],['CT','Connecticut','康涅狄格','Connecticut'],['DE','Delaware','特拉华','Delaware'],
+  ['DC','District of Columbia','华盛顿特区','Distrito de Columbia'],['FL','Florida','佛罗里达','Florida'],['GA','Georgia','佐治亚','Georgia'],['HI','Hawaii','夏威夷','Hawái'],
+  ['ID','Idaho','爱达荷','Idaho'],['IL','Illinois','伊利诺伊','Illinois'],['IN','Indiana','印第安纳','Indiana'],['IA','Iowa','艾奥瓦','Iowa'],
+  ['KS','Kansas','堪萨斯','Kansas'],['KY','Kentucky','肯塔基','Kentucky'],['LA','Louisiana','路易斯安那','Luisiana'],['ME','Maine','缅因','Maine'],
+  ['MD','Maryland','马里兰','Maryland'],['MA','Massachusetts','马萨诸塞','Massachusetts'],['MI','Michigan','密歇根','Míchigan'],['MN','Minnesota','明尼苏达','Minnesota'],
+  ['MS','Mississippi','密西西比','Misisipi'],['MO','Missouri','密苏里','Misuri'],['MT','Montana','蒙大拿','Montana'],['NE','Nebraska','内布拉斯加','Nebraska'],
+  ['NV','Nevada','内华达','Nevada'],['NH','New Hampshire','新罕布什尔','Nuevo Hampshire'],['NJ','New Jersey','新泽西','Nueva Jersey'],['NM','New Mexico','新墨西哥','Nuevo México'],
+  ['NY','New York','纽约','Nueva York'],['NC','North Carolina','北卡罗来纳','Carolina del Norte'],['ND','North Dakota','北达科他','Dakota del Norte'],['OH','Ohio','俄亥俄','Ohio'],
+  ['OK','Oklahoma','俄克拉何马','Oklahoma'],['OR','Oregon','俄勒冈','Oregón'],['PA','Pennsylvania','宾夕法尼亚','Pensilvania'],['RI','Rhode Island','罗得岛','Rhode Island'],
+  ['SC','South Carolina','南卡罗来纳','Carolina del Sur'],['SD','South Dakota','南达科他','Dakota del Sur'],['TN','Tennessee','田纳西','Tennessee'],['TX','Texas','得克萨斯','Texas'],
+  ['UT','Utah','犹他','Utah'],['VT','Vermont','佛蒙特','Vermont'],['VA','Virginia','弗吉尼亚','Virginia'],['WA','Washington','华盛顿','Washington'],
+  ['WV','West Virginia','西弗吉尼亚','Virginia Occidental'],['WI','Wisconsin','威斯康星','Wisconsin'],['WY','Wyoming','怀俄明','Wyoming'],
 ];
-const STATE_MAP = Object.fromEntries(STATES.map(s => [s[0], { code: s[0], name: s[1], zh: s[2] }]));
+const STATE_MAP = Object.fromEntries(STATES.map(s => [s[0], { code: s[0], name: s[1], zh: s[2], es: s[3] }]));
 const PLATFORMS = [
-  ['all', '全部合计'], ['tiktok', 'TikTok'], ['x', 'X'], ['facebook', 'Facebook'], ['youtube', 'YouTube'],
+  ['all', ''], ['tiktok', 'TikTok'], ['x', 'X'], ['facebook', 'Facebook'], ['youtube', 'YouTube'],
 ];
-const PLATFORM_LABEL = Object.fromEntries(PLATFORMS);
+const PLATFORM_LABEL = { all: '', tiktok: 'TikTok', x: 'X', facebook: 'Facebook', youtube: 'YouTube' };
+function stateName(code) {
+  const s = STATE_MAP[code];
+  if (!s) return code;
+  return lang === 'zh' ? s.zh : lang === 'es' ? s.es : s.name;
+}
+function platformLabel(key) { return key === 'all' ? t('tabAll') : PLATFORM_LABEL[key]; }
 
 let view = 'all';
 let votePlatform = 'facebook';
 let selectedState = null;
 let choice = null;
 let results = null;
+let currentBallot = null;
 let fbAppId = null;
 let fbReady = false;
 let fbToken = null;
 let fbName = null;
 let fbScriptPromise = null;
+let googleClientId = null;
+let googleReady = false;
+let googleToken = null;
+let googleName = null;
+let googleScriptPromise = null;
+let configLoaded = false;
 
 const $ = id => document.getElementById(id);
 const msg = (el, text, kind) => { el.textContent = text; el.className = 'msg ' + (kind || ''); };
 
+// ---------- language switcher ----------
+function renderLangSwitch() {
+  const el = $('langSwitch');
+  el.innerHTML = '';
+  for (const [code, label] of LANGS) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.className = code === lang ? 'active' : '';
+    b.onclick = () => {
+      if (lang === code) return;
+      lang = code;
+      localStorage.setItem('lang', code);
+      applyLang();
+    };
+    el.appendChild(b);
+  }
+}
+function applyLang() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
+  document.title = t('title');
+  $('siteTitle').textContent = '🗺️ ' + t('title');
+  $('siteSubtitle').textContent = t('subtitle');
+  $('mapTitle').textContent = t('mapTitle');
+  $('legSafe').textContent = t('legSafe');
+  $('legDanger').textContent = t('legDanger');
+  $('legNone').textContent = t('legNone');
+  $('mapFallback').textContent = t('mapFallback');
+  $('map').setAttribute('aria-label', t('mapAria'));
+  $('mapNote').textContent = t('mapNote');
+  $('stateListTitle').textContent = t('stateList');
+  $('voteTitle').textContent = t('vote');
+  $('btnSafe').textContent = t('safest');
+  $('btnDanger').textContent = t('mostDangerous');
+  $('btnVote').textContent = t('confirmVote');
+  $('lockedTitle').textContent = t('lockedTitle');
+  $('verifiedBadge').textContent = t('verifiedBadge');
+  $('lockedNote').textContent = t('lockedNote');
+  $('leaderboardTitle').textContent = t('leaderboard');
+  $('rankSafeTitle').textContent = t('rankSafe');
+  $('rankDangerTitle').textContent = t('rankDanger');
+  $('countTitle').textContent = t('countTitle');
+  $('countNote').textContent = t('countNote');
+  updateSelInfo();
+  renderLangSwitch();
+  renderTabs();
+  renderStateList();
+  renderVotePlatforms();
+  renderAuthArea();
+  renderResults();
+  if (currentBallot) showBallot(currentBallot);
+  for (const p of document.querySelectorAll('#map path')) {
+    const title = p.querySelector('title');
+    if (title) title.textContent = stateName(p.dataset.code) + ' ' + STATE_MAP[p.dataset.code].name;
+  }
+  paintMap();
+}
+function updateSelInfo() {
+  if (!selectedState) { $('selInfo').textContent = t('noState'); return; }
+  const s = STATE_MAP[selectedState];
+  $('selInfo').textContent = t('selected', { name: stateName(selectedState) + ' ' + s.name, code: selectedState });
+}
+
 // ---------- tabs ----------
-const tabsEl = $('tabs');
-for (const [key, label] of PLATFORMS) {
-  const b = document.createElement('button');
-  b.textContent = label;
-  b.className = key === view ? 'active' : '';
-  b.onclick = () => { view = key; [...tabsEl.children].forEach(x => x.classList.remove('active')); b.classList.add('active'); loadResults(); };
-  tabsEl.appendChild(b);
+function renderTabs() {
+  const tabsEl = $('tabs');
+  tabsEl.innerHTML = '';
+  for (const [key] of PLATFORMS) {
+    const b = document.createElement('button');
+    b.textContent = platformLabel(key);
+    b.className = key === view ? 'active' : '';
+    b.onclick = () => { view = key; [...tabsEl.children].forEach(x => x.classList.remove('active')); b.classList.add('active'); loadResults(); };
+    tabsEl.appendChild(b);
+  }
 }
 
 // ---------- state list ----------
-const listEl = $('stateList');
-for (const [code, name, zh] of STATES) {
-  const b = document.createElement('button');
-  b.textContent = `${zh} ${code}`;
-  b.dataset.code = code;
-  b.onclick = () => selectState(code);
-  listEl.appendChild(b);
+function renderStateList() {
+  const listEl = $('stateList');
+  listEl.innerHTML = '';
+  for (const [code] of STATES) {
+    const b = document.createElement('button');
+    b.textContent = `${stateName(code)} ${code}`;
+    b.dataset.code = code;
+    b.onclick = () => selectState(code);
+    listEl.appendChild(b);
+  }
+  paintMap();
 }
 
 // ---------- map ----------
@@ -190,9 +446,9 @@ async function loadMap() {
         p.setAttribute('d', geomToPath(f.geometry));
         p.dataset.code = code;
         p.addEventListener('click', () => selectState(code));
-        const t = document.createElementNS(ns, 'title');
-        t.textContent = STATE_MAP[code].zh + ' ' + STATE_MAP[code].name;
-        p.appendChild(t);
+        const titleEl = document.createElementNS(ns, 'title');
+        titleEl.textContent = stateName(code) + ' ' + STATE_MAP[code].name;
+        p.appendChild(titleEl);
         svg.appendChild(p);
       }
       paintMap();
@@ -227,7 +483,7 @@ function paintMap() {
     if (s) p.setAttribute('fill', colorFor(s.safe, s.danger));
     p.classList.toggle('selected', p.dataset.code === selectedState);
   }
-  for (const b of listEl.children) {
+  for (const b of $('stateList').children) {
     const s = byCode[b.dataset.code];
     b.classList.toggle('selected', b.dataset.code === selectedState);
     if (s) {
@@ -243,54 +499,36 @@ async function loadResults() {
   try {
     const res = await fetch(`/api/results?view=${view}`);
     results = await res.json();
-    paintMap();
-    const t = results.totals || {};
-    $('totals').textContent = `全部合计 ${t.all || 0} 票 · TikTok ${t.tiktok || 0} · X ${t.x || 0} · Facebook ${t.facebook || 0} · YouTube ${t.youtube || 0}`;
-    const withVotes = results.states.filter(s => s.safe + s.danger > 0);
-    const safeRank = [...withVotes].sort((a, b) => (b.safe - b.danger) / (b.safe + b.danger) - (a.safe - a.danger) / (a.safe + a.danger)).slice(0, 5);
-    const dangerRank = [...withVotes].sort((a, b) => (b.danger - b.safe) / (b.danger + b.safe) - (a.danger - a.safe) / (a.danger + a.safe)).slice(0, 5);
-    $('rankSafe').innerHTML = safeRank.map(s => `<li>${s.zh} ${s.code}：安全 ${s.safe} / 危险 ${s.danger}</li>`).join('') || '<li>暂无投票</li>';
-    $('rankDanger').innerHTML = dangerRank.map(s => `<li>${s.zh} ${s.code}：危险 ${s.danger} / 安全 ${s.safe}</li>`).join('') || '<li>暂无投票</li>';
+    renderResults();
   } catch (e) { /* results load failure is non-fatal; list still works */ }
+}
+function renderResults() {
+  if (!results) return;
+  paintMap();
+  const tot = results.totals || {};
+  $('totals').textContent = t('totals', { all: tot.all || 0, t: tot.tiktok || 0, x: tot.x || 0, f: tot.facebook || 0, y: tot.youtube || 0 });
+  const withVotes = results.states.filter(s => s.safe + s.danger > 0);
+  const safeRank = [...withVotes].sort((a, b) => (b.safe - b.danger) / (b.safe + b.danger) - (a.safe - a.danger) / (a.safe + a.danger)).slice(0, 5);
+  const dangerRank = [...withVotes].sort((a, b) => (b.danger - b.safe) / (b.danger + b.safe) - (a.danger - a.safe) / (a.danger + a.safe)).slice(0, 5);
+  $('rankSafe').innerHTML = safeRank.map(s => `<li>${t('rankSafeItem', { name: stateName(s.code), code: s.code, safe: s.safe, danger: s.danger })}</li>`).join('') || `<li>${t('noVotes')}</li>`;
+  $('rankDanger').innerHTML = dangerRank.map(s => `<li>${t('rankDangerItem', { name: stateName(s.code), code: s.code, safe: s.safe, danger: s.danger })}</li>`).join('') || `<li>${t('noVotes')}</li>`;
 }
 
 // ---------- selection / voting ----------
 function selectState(code) {
   selectedState = code;
-  const s = STATE_MAP[code];
-  $('selInfo').textContent = `已选：${s.zh} ${s.name}（${code}）`;
+  updateSelInfo();
   paintMap();
 }
 $('btnSafe').onclick = () => { choice = 'safe'; $('btnSafe').classList.add('on'); $('btnDanger').classList.remove('on'); };
 $('btnDanger').onclick = () => { choice = 'danger'; $('btnDanger').classList.add('on'); $('btnSafe').classList.remove('on'); };
 
-function renderAuthArea() {
-  const area = $('authArea');
-  if (votePlatform === 'facebook') {
-    area.innerHTML = `
-      <p class="note">Facebook 必须先登录，后端用 Facebook 发回的账号 ID 锁票，一人一票。</p>
-      <button class="btn-primary" id="fbLoginBtn" type="button">${fbToken ? `已登录：${fbName || 'Facebook 用户'}（点此重新登录）` : '用 Facebook 登录'}</button>
-      <div class="msg" id="fbMsg"></div>`;
-    $('fbLoginBtn').onclick = loginWithFacebook;
-  } else {
-    area.innerHTML = `
-      <label style="font-size:14px">你的 ${PLATFORM_LABEL[votePlatform]} 账号名
-        <input type="text" id="accountInput" placeholder="例如 @yourname" autocomplete="off">
-      </label>
-      <p class="note">注意：${PLATFORM_LABEL[votePlatform]} 目前仍是填账号名计票（verified=false），未接平台登录；正式运营需接各平台登录后才算数。</p>`;
-    const saved = localStorage.getItem('acct:' + votePlatform);
-    if (saved) $('accountInput').value = saved;
-  }
-}
-// platform switcher for the vote panel (separate from the results view tabs)
-(function addVotePlatformPicker() {
-  const card = $('voteCard');
-  const row = document.createElement('div');
-  row.className = 'tabs';
-  row.style.marginTop = '0';
-  for (const [key, label] of PLATFORMS.filter(p => p[0] !== 'all')) {
+function renderVotePlatforms() {
+  const row = $('votePlatforms');
+  row.innerHTML = '';
+  for (const [key] of PLATFORMS.filter(p => p[0] !== 'all')) {
     const b = document.createElement('button');
-    b.textContent = label;
+    b.textContent = PLATFORM_LABEL[key];
     b.className = key === votePlatform ? 'active' : '';
     b.onclick = () => {
       votePlatform = key;
@@ -301,8 +539,40 @@ function renderAuthArea() {
     };
     row.appendChild(b);
   }
-  card.insertBefore(row, card.children[1]);
-})();
+}
+
+function renderAuthArea() {
+  const area = $('authArea');
+  if (votePlatform === 'facebook') {
+    area.innerHTML = `
+      <p class="note">${t('fbNote')}</p>
+      <button class="btn-primary" id="fbLoginBtn" type="button">${fbToken ? t('fbLoggedIn', { name: fbName || 'Facebook' }) : t('fbLogin')}</button>
+      <div class="msg" id="fbMsg"></div>`;
+    $('fbLoginBtn').onclick = loginWithFacebook;
+  } else if (votePlatform === 'youtube') {
+    if (googleToken) {
+      area.innerHTML = `
+        <p class="note">${t('googleNote')}</p>
+        <button class="btn-google" id="googleLoginBtn" type="button">${t('googleLoggedIn', { name: googleName || 'Google' })}</button>
+        <div class="msg" id="googleMsg"></div>`;
+      $('googleLoginBtn').onclick = () => { googleToken = null; googleName = null; renderAuthArea(); checkMyBallot(); };
+    } else {
+      area.innerHTML = `
+        <p class="note">${t('googleNote')}</p>
+        <div id="googleBtnWrap"></div>
+        <div class="msg" id="googleMsg"></div>`;
+      setupGoogleButton();
+    }
+  } else {
+    area.innerHTML = `
+      <label style="font-size:14px">${t('typedLabel', { platform: PLATFORM_LABEL[votePlatform] })}
+        <input type="text" id="accountInput" placeholder="${t('typedPlaceholder')}" autocomplete="off">
+      </label>
+      <p class="note">${t('typedNote', { platform: PLATFORM_LABEL[votePlatform] })}</p>`;
+    const saved = localStorage.getItem('acct:' + votePlatform);
+    if (saved) $('accountInput').value = saved;
+  }
+}
 
 // ---------- Facebook SDK (with timeout — no permanent hang) ----------
 function loadFbSdk() {
@@ -313,7 +583,7 @@ function loadFbSdk() {
       fbScriptPromise = null;
       const old = document.getElementById('facebook-jssdk');
       if (old) old.remove();
-      reject(new Error('Facebook 登录组件一直加载不出来——多半是当前网络连不上 Facebook（connect.facebook.net 打不开，在中国大陆需要先连上能访问 Facebook 的网络）。处理好后点按钮重试即可。'));
+      reject(new Error(t('fbSdkBlocked')));
     }, 20000);
     window.fbAsyncInit = function () {
       clearTimeout(timer);
@@ -323,7 +593,7 @@ function loadFbSdk() {
     const s = document.createElement('script');
     s.id = 'facebook-jssdk';
     s.src = 'https://connect.facebook.net/en_US/sdk.js';
-    s.onerror = () => { clearTimeout(timer); fbScriptPromise = null; s.remove(); reject(new Error('Facebook 登录组件加载失败（connect.facebook.net 打不开），请确认网络能访问 Facebook 后重试。')); };
+    s.onerror = () => { clearTimeout(timer); fbScriptPromise = null; s.remove(); reject(new Error(t('fbSdkFailed'))); };
     document.head.appendChild(s);
   });
   return fbScriptPromise;
@@ -331,33 +601,94 @@ function loadFbSdk() {
 async function loginWithFacebook() {
   const m = $('fbMsg');
   const btn = $('fbLoginBtn');
-  if (!fbAppId) { msg(m, '本站还没有配 Facebook App ID。', 'err'); return; }
+  if (!fbAppId) { msg(m, t('fbNoAppId'), 'err'); return; }
   btn.disabled = true;
-  btn.textContent = '正在打开 Facebook 登录…';
+  btn.textContent = t('fbOpening');
   try {
-    msg(m, '正在加载 Facebook 登录组件…');
+    msg(m, t('fbLoading'));
     await loadFbSdk();
-    msg(m, '等待 Facebook 弹出窗口…');
+    msg(m, t('fbWaiting'));
     const resp = await new Promise((resolve) => {
       let done = false;
       const timer = setTimeout(() => { if (!done) { done = true; resolve({ timeout: true }); } }, 60000);
       FB.login((r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } }, { scope: 'public_profile' });
     });
-    if (resp.timeout) { msg(m, 'Facebook 弹窗 60 秒没有回应：请确认浏览器允许本站弹窗，并确认 Meta 后台已把本站域名加进应用域名和 JSSDK 允许的网域。', 'err'); return; }
-    if (!resp.authResponse || !resp.authResponse.accessToken) { msg(m, 'Facebook 登录未完成或被取消。', 'err'); return; }
+    if (resp.timeout) { msg(m, t('fbTimeout'), 'err'); return; }
+    if (!resp.authResponse || !resp.authResponse.accessToken) { msg(m, t('fbCancelled'), 'err'); return; }
     fbToken = resp.authResponse.accessToken;
     const v = await fetch('/api/verify-facebook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accessToken: fbToken }) });
     const data = await v.json();
-    if (!v.ok) throw new Error(data.error || 'Facebook 验证失败');
+    if (!v.ok) throw new Error(data.error || t('fbFailed'));
     fbName = data.name;
-    msg(m, `已通过 Facebook 登录验证：${fbName}`, 'ok');
+    msg(m, t('fbVerified', { name: fbName }), 'ok');
     renderAuthArea();
     checkMyBallot();
   } catch (e) {
-    msg(m, e.message || 'Facebook 登录失败', 'err');
+    msg(m, translateServerMsg(e.message) || t('fbFailed'), 'err');
   } finally {
     btn.disabled = false;
-    btn.textContent = fbToken ? `已登录：${fbName || 'Facebook 用户'}（点此重新登录）` : '用 Facebook 登录';
+    btn.textContent = fbToken ? t('fbLoggedIn', { name: fbName || 'Facebook' }) : t('fbLogin');
+  }
+}
+
+// ---------- Google Identity Services (public version, with timeout) ----------
+function loadGoogleSdk() {
+  if (googleScriptPromise) return googleScriptPromise;
+  googleScriptPromise = new Promise((resolve, reject) => {
+    if (window.google && google.accounts && google.accounts.id) return resolve();
+    const timer = setTimeout(() => {
+      googleScriptPromise = null;
+      const old = document.getElementById('google-gsi');
+      if (old) old.remove();
+      reject(new Error(t('googleSdkBlocked')));
+    }, 20000);
+    const s = document.createElement('script');
+    s.id = 'google-gsi';
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.defer = true;
+    s.onload = () => { clearTimeout(timer); resolve(); };
+    s.onerror = () => { clearTimeout(timer); googleScriptPromise = null; s.remove(); reject(new Error(t('googleSdkFailed'))); };
+    document.head.appendChild(s);
+  });
+  return googleScriptPromise;
+}
+async function setupGoogleButton() {
+  const wrap = $('googleBtnWrap');
+  const m = $('googleMsg');
+  if (!wrap) return;
+  if (!configLoaded) return;
+  if (!googleClientId) { if (m) msg(m, t('googleNoClient'), 'err'); return; }
+  try {
+    if (m) msg(m, t('googleLoading'));
+    await loadGoogleSdk();
+    google.accounts.id.initialize({
+      client_id: googleClientId,
+      callback: onGoogleCredential,
+      auto_select: false,
+    });
+    if (m) msg(m, '');
+    google.accounts.id.renderButton(wrap, { theme: 'outline', size: 'large', text: 'signin_with', width: 260 });
+  } catch (e) {
+    if (m) msg(m, e.message || t('googleFailed'), 'err');
+  }
+}
+async function onGoogleCredential(resp) {
+  const m = $('googleMsg');
+  if (!resp || !resp.credential) { if (m) msg(m, t('googleCancelled'), 'err'); return; }
+  googleToken = resp.credential;
+  try {
+    const v = await fetch('/api/verify-google', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: googleToken }) });
+    const data = await v.json();
+    if (!v.ok) throw new Error(data.error || t('googleFailed'));
+    googleName = data.name;
+    renderAuthArea();
+    checkMyBallot();
+  } catch (e) {
+    googleToken = null;
+    googleName = null;
+    if (m) msg(m, translateServerMsg(e.message) || t('googleFailed'), 'err');
+    renderAuthArea();
   }
 }
 
@@ -367,6 +698,9 @@ async function checkMyBallot() {
     if (votePlatform === 'facebook') {
       if (!fbToken) { $('ballotCard').style.display = 'none'; return; }
       url = `/api/my-ballot?platform=facebook&accessToken=${encodeURIComponent(fbToken)}`;
+    } else if (votePlatform === 'youtube') {
+      if (!googleToken) { $('ballotCard').style.display = 'none'; return; }
+      url = `/api/my-ballot?platform=youtube&idToken=${encodeURIComponent(googleToken)}`;
     } else {
       const name = (localStorage.getItem('acct:' + votePlatform) || '').trim();
       if (!name) { $('ballotCard').style.display = 'none'; return; }
@@ -379,8 +713,9 @@ async function checkMyBallot() {
   } catch (e) { /* ignore */ }
 }
 function showBallot(b) {
-  const s = STATE_MAP[b.stateCode] || { zh: b.stateName, name: b.stateName };
-  $('ballotText').textContent = `${PLATFORM_LABEL[b.platform]} · ${b.displayName || ''} · ${s.zh} ${s.name}（${b.stateCode}）· ${b.choice === 'safe' ? '最安全' : '最危险'} · ${b.createdAt || ''}`;
+  currentBallot = b;
+  const s = STATE_MAP[b.stateCode] || { zh: b.stateName, name: b.stateName, es: b.stateName };
+  $('ballotText').textContent = `${platformLabel(b.platform) || PLATFORM_LABEL[b.platform]} · ${b.displayName || ''} · ${stateName(b.stateCode)} ${s.name}（${b.stateCode}）· ${b.choice === 'safe' ? t('choiceSafe') : t('choiceDanger')} · ${b.createdAt || ''}`;
   $('verifiedBadge').style.display = b.verified ? '' : 'none';
   $('ballotCard').style.display = '';
   $('voteCard').style.display = 'none';
@@ -388,33 +723,36 @@ function showBallot(b) {
 
 $('btnVote').onclick = async () => {
   const m = $('voteMsg');
-  if (!selectedState) { msg(m, '请先选一个州。', 'err'); return; }
-  if (!choice) { msg(m, '请选择 最安全 或 最危险。', 'err'); return; }
+  if (!selectedState) { msg(m, t('pickState'), 'err'); return; }
+  if (!choice) { msg(m, t('pickChoice'), 'err'); return; }
   const body = { platform: votePlatform, state: selectedState, choice };
   if (votePlatform === 'facebook') {
-    if (!fbToken) { msg(m, '请先点「用 Facebook 登录」。', 'err'); return; }
+    if (!fbToken) { msg(m, t('loginFbFirst'), 'err'); return; }
     body.accessToken = fbToken;
+  } else if (votePlatform === 'youtube') {
+    if (!googleToken) { msg(m, t('loginGoogleFirst'), 'err'); return; }
+    body.idToken = googleToken;
   } else {
     const name = ($('accountInput').value || '').trim();
-    if (!name) { msg(m, '请填写账号名。', 'err'); return; }
+    if (!name) { msg(m, t('enterAccount'), 'err'); return; }
     body.accountName = name;
     localStorage.setItem('acct:' + votePlatform, name);
   }
   $('btnVote').disabled = true;
-  msg(m, '正在提交…');
+  msg(m, t('submitting'));
   try {
     const res = await fetch('/api/vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) {
       if (data.ballot) showBallot(data.ballot);
-      msg(m, data.message || data.error || '投票失败', 'err');
+      msg(m, translateServerMsg(data.message || data.error) || t('voteFailed'), 'err');
       return;
     }
     showBallot(data.ballot);
-    msg(m, '投票成功，已锁定。', 'ok');
+    msg(m, t('voteOk'), 'ok');
     loadResults();
   } catch (e) {
-    msg(m, '网络错误，投票未提交。', 'err');
+    msg(m, t('networkError'), 'err');
   } finally {
     $('btnVote').disabled = false;
   }
@@ -422,13 +760,17 @@ $('btnVote').onclick = async () => {
 
 // ---------- init ----------
 (async function init() {
-  renderAuthArea();
+  applyLang();
   try {
     const res = await fetch('/api/auth-config');
     const cfg = await res.json();
     fbAppId = cfg.facebookAppId || null;
     fbReady = !!cfg.facebookReady;
-  } catch (e) { /* auth config unavailable; Facebook login will report it */ }
+    googleClientId = cfg.googleClientId || null;
+    googleReady = !!cfg.googleReady;
+  } catch (e) { /* auth config unavailable; login buttons will report it */ }
+  configLoaded = true;
+  renderAuthArea();
   loadResults();
   loadMap();
   checkMyBallot();

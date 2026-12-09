@@ -8,8 +8,9 @@ Muse 里做的投票站带后端保存，没法直接分享出公开链接，所
 - 前端：`public/index.html`（美国地图 + 州列表兜底 + 投票 + 榜单）
 - 后端：`server.js`（Node.js + Express，`PORT` 环境变量）
 - 数据库：`DATABASE_URL` 存在时用 Postgres（Railway 一键 Postgres），
-  不存在时用本地 SQLite 文件（`./data/votes.db`，先试 better-sqlite3，
-  再试 Node 内置 `node:sqlite`，都没有才用 `data/votes.json` 兜底）
+  不存在时用本地 SQLite 文件（`./data/votes.db`，用 Node 内置
+  `node:sqlite`，没有才用 `data/votes.json` 兜底；`better-sqlite3` 已于
+  2026-12-09 从依赖中移除，因为它的原生构建在 Railway 上编不过）
 - 一票锁定：数据库 `UNIQUE(platform, account_key)` 约束；**没有**
   修改、撤回接口
 - Facebook App ID：`1177882588071498`（默认写在代码里，可用环境变量
@@ -91,6 +92,44 @@ Railway 免费版：$0/月、每月 $5 额度、不用信用卡，服务闲置 5
   Facebook 必须带 `accessToken`，否则 401；重复投票 409 `already_voted`
 - `GET /api/my-ballot?platform=…&accountName=…`（Facebook 用 `accessToken`）
 - `POST /api/verify-facebook` — `{ accessToken }` → `{ id, name }`
+
+## 公开版更新（2026-12-09）：三语界面 + Google 登录
+
+- 界面语言：中文 / English / Español 三语，按浏览器语言自动判断
+  （中文浏览器 → 中文，西班牙语 → 西班牙语，其他 → 英文），右上角
+  可手动切换，选择存在 localStorage。
+- Google 登录（公开版）：YouTube 那一路改成 Google 登录（YouTube 账号
+  就是 Google 账号）。Facebook 那路保持不变（开发模式，仅应用管理
+  员可用）。
+- Google 登录不需要公司：只用 openid / email / profile 三个非敏感
+  权限，个人 Gmail 就能建 OAuth 应用，点 Publish App 后立即对外开
+  放，没有人数上限（100 人上限只在 Testing 模式）。
+- 环境变量新增：`GOOGLE_CLIENT_ID`（OAuth 客户端 ID，是公开值，只填
+  Railway 变量；这个流程不用配客户端密钥）。
+
+### 接 Google 登录（站长操作）
+
+1. 打开 Google Cloud Console（console.cloud.google.com），新建项目。
+2. APIs & Services → OAuth consent screen：User type 选 External；填
+   应用名、支持邮箱；Scopes 只加 openid、email、profile（都是非敏感
+   权限）；点 Publish App 切到 In production。
+3. APIs & Services → Credentials → Create Credentials → OAuth client
+   ID → 应用类型 Web application → Authorized JavaScript origins 加
+   `https://us-safety-voting-map-production.up.railway.app` → 创建，
+   复制 Client ID。
+4. Railway 应用服务 Variables 里加
+   `GOOGLE_CLIENT_ID=<复制的 Client ID>`，服务自动重部署。
+5. 打开投票站，切到 YouTube，点 Sign in with Google，用自己的 Google
+   号投一票验证。
+
+### API 补充
+
+- `GET /api/auth-config` — 增加 `googleClientId`、`googleReady`
+- `POST /api/verify-google` — `{ idToken }` → `{ id, name }`（服务端用
+  Google tokeninfo 核对 aud / iss / exp）
+- `POST /api/vote` — YouTube 必须带 `idToken`，否则 401；TikTok / X
+  仍为 `accountName`
+- `GET /api/my-ballot` — YouTube 用 `idToken`
 
 ## 本地实测结果（2026-12-09，SQLite）
 

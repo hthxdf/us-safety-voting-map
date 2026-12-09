@@ -14,6 +14,14 @@
 // Facebook: the App Secret is read ONLY from env FACEBOOK_APP_SECRET and is
 // never hardcoded, never logged, and never sent anywhere except to
 // graph.facebook.com itself (the token issuer) for debug_token verification.
+//
+// Google (public version): YouTube votes use Google Sign-In. The browser
+// sends a Google ID token; the server checks it with Google's tokeninfo
+// endpoint (audience must be this app's GOOGLE_CLIENT_ID). Only the client
+// ID is needed and it is public — there is no client secret in this flow.
+// Google login needs no company: with only openid/email/profile
+// (non-sensitive) scopes, the OAuth app can be published for everyone
+// without verification review.
 
 const path = require('path');
 const fs = require('fs');
@@ -22,6 +30,7 @@ const express = require('express');
 const PORT = process.env.PORT || 3000;
 const FACEBOOK_APP_ID = process.env.FACEBOOK_APP_ID || '1177882588071498';
 const FACEBOOK_APP_SECRET = process.env.FACEBOOK_APP_SECRET || '';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
 const PLATFORMS = ['tiktok', 'x', 'facebook', 'youtube'];
@@ -276,6 +285,31 @@ function normalizeAccountName(name) {
   return String(name || '').trim().replace(/^@+/, '').replace(/\s+/g, ' ').toLowerCase();
 }
 
+// ------------------------------------------------------------------ Google
+// Google Sign-In (public version): the browser gets a Google ID token via
+// Google Identity Services and sends it here. We verify it with Google's
+// tokeninfo endpoint: audience must be this app's client ID, issuer must be
+// Google, and it must not be expired. Only the client ID is needed — there
+// is no client secret in this flow, and the client ID is public.
+async function verifyGoogleToken(idToken) {
+  if (!idToken) throw Object.assign(new Error('缺少 Google 登录凭证'), { status: 401 });
+  if (!GOOGLE_CLIENT_ID) {
+    throw Object.assign(new Error('服务器未配置 GOOGLE_CLIENT_ID，无法核对 Google 登录'), { status: 500 });
+  }
+  const infoRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+  const info = await infoRes.json();
+  if (!infoRes.ok || !info.sub || info.aud !== GOOGLE_CLIENT_ID) {
+    throw Object.assign(new Error('Google 凭证无效或不是本站应用签发的'), { status: 401 });
+  }
+  if (info.iss !== 'https://accounts.google.com' && info.iss !== 'accounts.google.com') {
+    throw Object.assign(new Error('Google 凭证签发方无效'), { status: 401 });
+  }
+  if (info.exp && Number(info.exp) * 1000 < Date.now()) {
+    throw Object.assign(new Error('Google 凭证已过期'), { status: 401 });
+  }
+  return { id: info.sub, name: info.name || info.email || '' };
+}
+
 // ------------------------------------------------------------------ app
 const app = express();
 app.use(express.json({ limit: '64kb' }));
@@ -284,7 +318,12 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (req, res) => res.json({ ok: true, db: dbKind }));
 
 app.get('/api/auth-config', (req, res) => {
-  res.json({ facebookAppId: FACEBOOK_APP_ID, facebookReady: true });
+  res.json({
+    facebookAppId: FACEBOOK_APP_ID,
+    facebookReady: true,
+    googleClientId: GOOGLE_CLIENT_ID,
+    googleReady: !!GOOGLE_CLIENT_ID,
+  });
 });
 
 app.post('/api/verify-facebook', async (req, res) => {
@@ -293,6 +332,15 @@ app.post('/api/verify-facebook', async (req, res) => {
     res.json({ id: me.id, name: me.name });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || 'Facebook 验证失败' });
+  }
+});
+
+app.post('/api/verify-google', async (req, res) => {
+  try {
+    const me = await verifyGoogleToken(req.body && req.body.idToken);
+    res.json({ id: me.id, name: me.name });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || 'Google 验证失败' });
   }
 });
 
@@ -311,6 +359,13 @@ app.post('/api/vote', async (req, res) => {
       // Facebook votes REQUIRE a token; a typed name is never accepted.
       const me = await verifyFacebookToken(b.accessToken);
       accountKey = `fb:${me.id}`;
+      displayName = me.name;
+      verified = true;
+    } else if (platform === 'youtube') {
+      // YouTube votes REQUIRE a Google ID token; a typed name is never accepted.
+      // YouTube accounts are Google accounts, so Google Sign-In is the login.
+      const me = await verifyGoogleToken(b.idToken);
+      accountKey = `google:${me.id}`;
       displayName = me.name;
       verified = true;
     } else {
@@ -342,6 +397,9 @@ app.get('/api/my-ballot', async (req, res) => {
     if (platform === 'facebook') {
       const me = await verifyFacebookToken(req.query.accessToken);
       accountKey = `fb:${me.id}`;
+    } else if (platform === 'youtube') {
+      const me = await verifyGoogleToken(req.query.idToken);
+      accountKey = `google:${me.id}`;
     } else {
       const name = normalizeAccountName(req.query.accountName || req.query.account);
       if (!name) return res.status(400).json({ error: '请填写账号名' });

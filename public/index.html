@@ -24,11 +24,20 @@
   #map { width: 100%; height: auto; display: block; }
   #map path { stroke: #fff; stroke-width: 1; cursor: pointer; }
   #map path.selected { stroke: #16233f; stroke-width: 3; }
+  #map path.safe-pick { stroke: #137333; stroke-width: 4; }
+  #map path.danger-pick { stroke: #a50e0e; stroke-width: 4; }
+  #map path.safe-pick.danger-pick { stroke: #16233f; stroke-width: 4; }
   #map text.state-label { font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; paint-order: stroke; stroke: rgba(255,255,255,.9); stroke-width: 3px; }
   #mapFallback { display: none; background: #fff8e1; border: 1px solid #f0d48a; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 10px; }
   .states { display: flex; flex-wrap: wrap; gap: 6px; }
   .states button { border: 1px solid #cbd2dc; background: #fff; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
   .states button.selected { background: #16233f; color: #fff; }
+  .states button.safe-pick { background: #137333; color: #fff; border-color: #137333; }
+  .states button.danger-pick { background: #a50e0e; color: #fff; border-color: #a50e0e; }
+  .pick-chip { display: inline-block; border-radius: 6px; padding: 2px 8px; margin: 2px 4px 2px 0; font-weight: 700; }
+  .pick-chip.safe { background: #e6f4ea; color: #137333; border: 1px solid #137333; }
+  .pick-chip.danger { background: #fce8e6; color: #a50e0e; border: 1px solid #a50e0e; }
+  .pick-chip.empty { background: #f0f0f0; color: #777; border: 1px dashed #aaa; font-weight: 400; }
   .choice-row { display: flex; gap: 10px; margin: 12px 0; }
   .choice-row button { flex: 1; padding: 12px; font-size: 16px; border-radius: 10px; border: 2px solid transparent; cursor: pointer; }
   #btnSafe { background: #e6f4ea; color: #137333; border-color: #137333; }
@@ -132,6 +141,11 @@ zh: {
   selSafeOnly: '最安全：{safeName}（{safe}）· 最危险：还没选',
   selDangerOnly: '最安全：还没选 · 最危险：{dangerName}（{danger}）',
   selBoth: '最安全：{safeName}（{safe}）· 最危险：{dangerName}（{danger}）',
+  nowPickingSafe: '现在选：最安全',
+  nowPickingDanger: '现在选：最危险',
+  notPicked: '还没选',
+  lockedMark: '已锁定',
+  changeHint: '想改哪一类，点上面对应的按钮，再点别的州就换掉了。',
   sameState: '同一个州不能同时是最安全又是最危险，请换一个州。',
   lockedTitle: '已锁定的票', verifiedBadge: '已通过平台登录验证',
   lockedNote: '每类票投完就锁死，没有修改或撤回入口。另一类没投的话，还可以在上面继续投。换平台、换账号可以按各平台各算各的规则再投。',
@@ -185,6 +199,11 @@ en: {
   selSafeOnly: 'Safest: {safeName} ({safe}) · Most dangerous: not picked yet',
   selDangerOnly: 'Safest: not picked yet · Most dangerous: {dangerName} ({danger})',
   selBoth: 'Safest: {safeName} ({safe}) · Most dangerous: {dangerName} ({danger})',
+  nowPickingSafe: 'Now picking: Safest',
+  nowPickingDanger: 'Now picking: Most dangerous',
+  notPicked: 'not picked yet',
+  lockedMark: 'locked',
+  changeHint: 'To change a category, tap its button above, then tap another state to replace it.',
   sameState: 'The same state cannot be both the safest and the most dangerous — please pick a different one.',
   lockedTitle: 'Your locked votes', verifiedBadge: 'Verified with platform login',
   lockedNote: 'Each vote locks once cast — no edit or withdraw option. If you have not cast the other category yet, you can still cast it above. You can vote again on another platform or with another account; each platform counts separately.',
@@ -238,6 +257,11 @@ es: {
   selSafeOnly: 'Más seguro: {safeName} ({safe}) · Más peligroso: aún no elegido',
   selDangerOnly: 'Más seguro: aún no elegido · Más peligroso: {dangerName} ({danger})',
   selBoth: 'Más seguro: {safeName} ({safe}) · Más peligroso: {dangerName} ({danger})',
+  nowPickingSafe: 'Eligiendo ahora: Más seguro',
+  nowPickingDanger: 'Eligiendo ahora: Más peligroso',
+  notPicked: 'aún no elegido',
+  lockedMark: 'bloqueado',
+  changeHint: 'Para cambiar una categoría, toca su botón de arriba y luego otro estado para reemplazarlo.',
   sameState: 'El mismo estado no puede ser a la vez el más seguro y el más peligroso; elige otro estado.',
   lockedTitle: 'Tus votos bloqueados', verifiedBadge: 'Verificado con inicio de sesión de la plataforma',
   lockedNote: 'Cada voto queda bloqueado una vez emitido; no se puede modificar ni retirar. Si aún no has emitido la otra categoría, todavía puedes hacerlo arriba. Puedes votar de nuevo en otra plataforma o con otra cuenta; cada plataforma cuenta por separado.',
@@ -438,19 +462,27 @@ function newPicks() {
 }
 function updateSelInfo() {
   const btn = $('btnVote');
+  // Two colour-coded chips, so the two picks are never confused however
+  // many states were clicked in a row. The pick buttons themselves also
+  // carry the picked state code, and the active category is named outright.
+  const chip = (kind, code, locked) => {
+    const label = kind === 'safe' ? t('choiceSafe') : t('choiceDanger');
+    if (!code) return `<span class="pick-chip empty">${label}：${t('notPicked')}</span>`;
+    const name = stateName(code) + ' ' + STATE_MAP[code].name;
+    return `<span class="pick-chip ${kind}">${label}：${name}（${code}）${locked ? ' · ' + t('lockedMark') : ''}</span>`;
+  };
+  const picking = (safeBallot && dangerBallot) ? ''
+    : `<br><span style="font-size:13px;color:#555">${activePick === 'safe' ? t('nowPickingSafe') : t('nowPickingDanger')}。${t('changeHint')}</span>`;
+  $('selInfo').innerHTML = chip('safe', safeState, !!safeBallot) + chip('danger', dangerState, !!dangerBallot) + picking;
   if (!safeState && !dangerState) {
-    $('selInfo').textContent = t('noState');
     btn.textContent = t('confirmVote');
   } else if (safeState && dangerState) {
-    $('selInfo').textContent = t('selBoth', { safeName: stateName(safeState) + ' ' + STATE_MAP[safeState].name, safe: safeState, dangerName: stateName(dangerState) + ' ' + STATE_MAP[dangerState].name, danger: dangerState });
     btn.textContent = newPicks().length === 2 ? t('confirmBoth') : t('confirmOne');
-  } else if (safeState) {
-    $('selInfo').textContent = t('selSafeOnly', { safeName: stateName(safeState) + ' ' + STATE_MAP[safeState].name, safe: safeState }) + ' — ' + (dangerBallot ? '' : t('pickDangerNow'));
-    btn.textContent = t('confirmOne');
   } else {
-    $('selInfo').textContent = t('selDangerOnly', { dangerName: stateName(dangerState) + ' ' + STATE_MAP[dangerState].name, danger: dangerState }) + ' — ' + (safeBallot ? '' : t('pickSafeNow'));
     btn.textContent = t('confirmOne');
   }
+  $('btnSafe').textContent = safeState ? `${t('safest')} · ${safeState}` : t('safest');
+  $('btnDanger').textContent = dangerState ? `${t('mostDangerous')} · ${dangerState}` : t('mostDangerous');
   $('btnSafe').classList.toggle('on', activePick === 'safe');
   $('btnDanger').classList.toggle('on', activePick === 'danger');
   $('btnSafe').disabled = !!safeBallot;
@@ -589,6 +621,8 @@ function paintMap() {
     const s = byCode[p.dataset.code];
     if (s) p.setAttribute('fill', colorFor(s.safe, s.danger));
     p.classList.toggle('selected', p.dataset.code === safeState || p.dataset.code === dangerState);
+    p.classList.toggle('safe-pick', p.dataset.code === safeState);
+    p.classList.toggle('danger-pick', p.dataset.code === dangerState);
   }
   for (const l of document.querySelectorAll('#map text.state-label')) {
     const s = byCode[l.dataset.code];
@@ -597,10 +631,19 @@ function paintMap() {
   for (const b of $('stateList').children) {
     const s = byCode[b.dataset.code];
     b.classList.toggle('selected', b.dataset.code === safeState || b.dataset.code === dangerState);
+    b.classList.toggle('safe-pick', b.dataset.code === safeState);
+    b.classList.toggle('danger-pick', b.dataset.code === dangerState);
     if (s) {
       const total = s.safe + s.danger;
-      b.style.background = total ? colorFor(s.safe, s.danger) : '';
-      b.style.color = total ? '#fff' : '';
+      // A pick always wins over the vote-leaning tint, so the green/red
+      // pick is never hidden by the map colour underneath it.
+      if (b.dataset.code === safeState || b.dataset.code === dangerState) {
+        b.style.background = '';
+        b.style.color = '';
+      } else {
+        b.style.background = total ? colorFor(s.safe, s.danger) : '';
+        b.style.color = total ? '#fff' : '';
+      }
     }
   }
 }

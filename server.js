@@ -512,6 +512,9 @@ app.get('/api/results', async (req, res) => {
 // Back-compat alias used by the earlier Muse build's probe flow.
 app.get('/api/getresults', async (req, res) => res.json(await dbResults(String(req.query.view || 'all').toLowerCase())));
 
+app.get('/privacy', (req, res) => res.sendFile(path.join(__dirname, 'public', 'privacy.html')));
+app.get('/terms', (req, res) => res.sendFile(path.join(__dirname, 'public', 'terms.html')));
+
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 dbInit().then(() => {

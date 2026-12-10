@@ -29,12 +29,15 @@
 
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const express = require('express');
 
 const PORT = process.env.PORT || 3000;
 const FACEBOOK_APP_ID = process.env.FACEBOOK_APP_ID || '1177882588071498';
 const FACEBOOK_APP_SECRET = process.env.FACEBOOK_APP_SECRET || '';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const TIKTOK_CLIENT_KEY = process.env.TIKTOK_CLIENT_KEY || '';
+const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET || '';
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
 const PLATFORMS = ['tiktok', 'x', 'facebook', 'youtube'];
@@ -397,6 +400,66 @@ async function verifyGoogleToken(idToken) {
   return { id: info.sub, name: info.name || info.email || '' };
 }
 
+// ------------------------------------------------------------------ TikTok
+// TikTok Login Kit (free — no per-call charge, unlike X's pay-per-use API):
+// OAuth 2.0 authorization code flow. The browser is redirected to TikTok,
+// TikTok redirects back to /auth/tiktok/callback with a code, the server
+// exchanges it for an access token, then reads the user with the Display
+// API (/v2/user/info/?fields=open_id,display_name). Identity is the
+// app-scoped open_id. The server keeps a short-lived session (the TikTok
+// access token is only used once, at login, to fetch the identity; the
+// session id is what the browser then presents when voting, so a vote
+// never re-calls TikTok). Sessions live in memory; a server restart logs
+// TikTok users out and they simply log in again.
+// Production use needs TikTok app review (Login Kit + Display API); before
+// that, only sandbox/test users can log in.
+const tiktokStates = new Map(); // state -> { createdAt }
+const tiktokSessions = new Map(); // sessionId -> { openId, displayName, createdAt }
+const TIKTOK_STATE_TTL_MS = 10 * 60 * 1000;
+const TIKTOK_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+function tiktokBaseUrl(req) {
+  const proto = req.get('x-forwarded-proto') || req.protocol;
+  return `${proto}://${req.get('host')}`;
+}
+function tiktokRedirectUri(req) {
+  return `${tiktokBaseUrl(req)}/auth/tiktok/callback`;
+}
+function verifyTikTokSession(sessionId) {
+  const s = sessionId && tiktokSessions.get(sessionId);
+  if (!s) throw Object.assign(new Error('TikTok 登录已过期，请重新登录'), { status: 401 });
+  if (Date.now() - s.createdAt > TIKTOK_SESSION_TTL_MS) {
+    tiktokSessions.delete(sessionId);
+    throw Object.assign(new Error('TikTok 登录已过期，请重新登录'), { status: 401 });
+  }
+  return s;
+}
+async function exchangeTikTokCode(req, code) {
+  const tokenRes = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_key: TIKTOK_CLIENT_KEY,
+      client_secret: TIKTOK_CLIENT_SECRET,
+      code,
+      grant_type: 'authorization_code',
+      redirect_uri: tiktokRedirectUri(req),
+    }),
+  });
+  const token = await tokenRes.json();
+  if (!tokenRes.ok || !token.access_token || !token.open_id) {
+    throw Object.assign(new Error('TikTok 换取凭证失败：' + (token.error_description || token.error || '未知错误')), { status: 401 });
+  }
+  const meRes = await fetch(
+    'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url',
+    { headers: { Authorization: `Bearer ${token.access_token}` } });
+  const me = await meRes.json();
+  const user = me && me.data && me.data.user;
+  if (!meRes.ok || !user || !user.open_id || user.open_id !== token.open_id) {
+    throw Object.assign(new Error('无法从 TikTok 取回账号身份'), { status: 401 });
+  }
+  return { openId: user.open_id, displayName: user.display_name || '' };
+}
+
 // ------------------------------------------------------------------ app
 const app = express();
 app.use(express.json({ limit: '64kb' }));
@@ -410,6 +473,7 @@ app.get('/api/auth-config', (req, res) => {
     facebookReady: true,
     googleClientId: GOOGLE_CLIENT_ID,
     googleReady: !!GOOGLE_CLIENT_ID,
+    tiktokReady: !!(TIKTOK_CLIENT_KEY && TIKTOK_CLIENT_SECRET),
   });
 });
 
@@ -428,6 +492,50 @@ app.post('/api/verify-google', async (req, res) => {
     res.json({ id: me.id, name: me.name });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || 'Google 验证失败' });
+  }
+});
+
+// TikTok Login Kit: redirect flow (TikTok has no JS SDK login like Facebook).
+app.get('/auth/tiktok/start', (req, res) => {
+  if (!TIKTOK_CLIENT_KEY || !TIKTOK_CLIENT_SECRET) {
+    return res.status(500).send('服务器未配置 TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET，无法接 TikTok 登录');
+  }
+  const state = crypto.randomBytes(16).toString('hex');
+  tiktokStates.set(state, { createdAt: Date.now() });
+  const params = new URLSearchParams({
+    client_key: TIKTOK_CLIENT_KEY,
+    scope: 'user.info.basic',
+    response_type: 'code',
+    redirect_uri: tiktokRedirectUri(req),
+    state,
+  });
+  res.redirect(`https://www.tiktok.com/v2/auth/authorize/?${params.toString()}`);
+});
+
+app.get('/auth/tiktok/callback', async (req, res) => {
+  const { code, state, error, error_description } = req.query;
+  const fail = (message) => res.redirect(`/?tiktok_error=${encodeURIComponent(message)}`);
+  if (error) return fail('TikTok 登录被拒绝：' + (error_description || error));
+  if (!code || !state) return fail('TikTok 没有发回授权码');
+  const saved = tiktokStates.get(state);
+  tiktokStates.delete(state);
+  if (!saved || Date.now() - saved.createdAt > TIKTOK_STATE_TTL_MS) return fail('TikTok 登录已超时，请重新登录');
+  try {
+    const me = await exchangeTikTokCode(req, code);
+    const sessionId = crypto.randomBytes(16).toString('hex');
+    tiktokSessions.set(sessionId, { openId: me.openId, displayName: me.displayName, createdAt: Date.now() });
+    res.redirect(`/?tiktok_session=${sessionId}&platform=tiktok`);
+  } catch (e) {
+    fail(e.message || 'TikTok 登录失败');
+  }
+});
+
+app.post('/api/verify-tiktok', async (req, res) => {
+  try {
+    const s = verifyTikTokSession(req.body && (req.body.sessionId || req.body.tiktokSessionId));
+    res.json({ id: s.openId, name: s.displayName });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || 'TikTok 验证失败' });
   }
 });
 
@@ -482,6 +590,14 @@ app.post('/api/vote', async (req, res) => {
       accountKey = `google:${me.id}`;
       displayName = me.name;
       verified = true;
+    } else if (platform === 'tiktok' && (b.sessionId || b.tiktokSessionId)) {
+      // TikTok votes with a Login Kit session are keyed by open_id.
+      // Without a session, TikTok still accepts a typed name (unverified),
+      // as before — until the TikTok app passes review.
+      const s = verifyTikTokSession(b.sessionId || b.tiktokSessionId);
+      accountKey = `tiktok:${s.openId}`;
+      displayName = s.displayName;
+      verified = true;
     } else {
       const name = normalizeAccountName(b.accountName || b.account);
       if (!name) return res.status(400).json({ error: '请填写账号名' });
@@ -520,6 +636,9 @@ app.get('/api/my-ballot', async (req, res) => {
     } else if (platform === 'youtube') {
       const me = await verifyGoogleToken(req.query.idToken);
       accountKey = `google:${me.id}`;
+    } else if (platform === 'tiktok' && (req.query.sessionId || req.query.tiktokSessionId)) {
+      const s = verifyTikTokSession(req.query.sessionId || req.query.tiktokSessionId);
+      accountKey = `tiktok:${s.openId}`;
     } else {
       const name = normalizeAccountName(req.query.accountName || req.query.account);
       if (!name) return res.status(400).json({ error: '请填写账号名' });

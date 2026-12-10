@@ -627,18 +627,32 @@ function renderResults() {
 
 // ---------- selection / voting ----------
 // A map/list click fills the active category (safe first, then danger).
-// Clicking the same state for both categories is blocked at submit time.
+// The same state can never be both: clicking a state that is already the
+// other category's pick is ignored with a warning, instead of silently
+// filling both picks with the same state.
 function selectState(code) {
   let target = activePick;
   if (target === 'safe' && safeBallot) target = 'danger';
   if (target === 'danger' && dangerBallot) target = 'safe';
   if (target === 'safe' && safeBallot) return;
   if (target === 'danger' && dangerBallot) return;
+  if (target === 'safe' && dangerState === code) {
+    msg($('voteMsg'), t('sameState'), 'err');
+    return;
+  }
+  if (target === 'danger' && safeState === code) {
+    msg($('voteMsg'), t('sameState'), 'err');
+    return;
+  }
   if (target === 'safe') {
+    if (safeState === code) { updateSelInfo(); paintMap(); return; }
     safeState = code;
+    msg($('voteMsg'), '');
     if (!dangerBallot) activePick = 'danger'; // simultaneous flow: pick safe, then danger
   } else {
+    if (dangerState === code) { updateSelInfo(); paintMap(); return; }
     dangerState = code;
+    msg($('voteMsg'), '');
     if (!safeBallot) activePick = 'safe';
   }
   updateSelInfo();

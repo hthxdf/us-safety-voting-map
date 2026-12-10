@@ -135,6 +135,13 @@ async function dbInit() {
           ALTER TABLE votes ADD CONSTRAINT votes_platform_account_key_choice_key UNIQUE (platform, account_key, choice);
         END IF;
       END $$`);
+    // Indexes for the results aggregation (GROUP BY state_code, choice,
+    // with and without a platform filter). Without these the tally is a
+    // full-table scan on every page load; with them it stays an index scan
+    // as the vote table grows.
+    await pgPool.query(`
+      CREATE INDEX IF NOT EXISTS votes_results_idx ON votes (state_code, choice);
+      CREATE INDEX IF NOT EXISTS votes_platform_results_idx ON votes (platform, state_code, choice);`);
     return;
   }
   const dataDir = path.join(__dirname, 'data');
@@ -176,6 +183,9 @@ async function dbInit() {
           ALTER TABLE votes_new RENAME TO votes;`);
       }
     } catch (e) { /* fresh table already has the new shape; nothing to migrate */ }
+    sqlite.exec(`
+      CREATE INDEX IF NOT EXISTS votes_results_idx ON votes (state_code, choice);
+      CREATE INDEX IF NOT EXISTS votes_platform_results_idx ON votes (platform, state_code, choice);`);
   } else {
     dbKind = 'json-file';
     jsonStore = openJsonStore(path.join(dataDir, 'votes.json'));
@@ -316,6 +326,23 @@ async function dbResults(view) {
   totals.all = PLATFORMS.reduce((a, p) => a + totals[p], 0);
   return { view, states: Object.values(states), totals };
 }
+
+// Results cache: the tally is the hot path (every page load, every view),
+// while votes are comparatively rare. Cache each view for 30 seconds and
+// clear the cache on any successful vote, so a spike of readers hits memory
+// instead of the database. Trade-off, by design: counts can lag up to 30
+// seconds behind the newest vote. Single-instance server, so an in-memory
+// cache is enough; a multi-instance deployment would need a shared cache.
+const RESULTS_TTL_MS = 30_000;
+const resultsCache = new Map(); // view -> { at, data }
+async function cachedResults(view) {
+  const hit = resultsCache.get(view);
+  if (hit && Date.now() - hit.at < RESULTS_TTL_MS) return hit.data;
+  const data = await dbResults(view);
+  resultsCache.set(view, { at: Date.now(), data });
+  return data;
+}
+function clearResultsCache() { resultsCache.clear(); }
 
 // ------------------------------------------------------- Facebook verify
 async function verifyFacebookToken(accessToken) {
@@ -474,6 +501,8 @@ app.post('/api/vote', async (req, res) => {
     if (!result.inserted.length && result.already.length) {
       return res.status(409).json({ error: 'already_voted', message: '该账号这一类已经投过，不能更改', ballots, ballot: result.already[0] });
     }
+    res.set('Cache-Control', 'public, max-age=30');
+    clearResultsCache();
     res.json({ ok: true, ballots, ballot: result.inserted[0] || result.already[0] || null, inserted: result.inserted, alreadyVoted: result.already });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || '投票失败' });
@@ -506,11 +535,15 @@ app.get('/api/my-ballot', async (req, res) => {
 app.get('/api/results', async (req, res) => {
   const view = String(req.query.view || 'all').toLowerCase();
   if (view !== 'all' && !PLATFORMS.includes(view)) return res.status(400).json({ error: 'view 无效' });
-  res.json(await dbResults(view));
+  res.set('Cache-Control', 'public, max-age=30');
+  res.json(await cachedResults(view));
 });
 
 // Back-compat alias used by the earlier Muse build's probe flow.
-app.get('/api/getresults', async (req, res) => res.json(await dbResults(String(req.query.view || 'all').toLowerCase())));
+app.get('/api/getresults', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=30');
+  res.json(await cachedResults(String(req.query.view || 'all').toLowerCase()));
+});
 
 app.get('/privacy', (req, res) => res.sendFile(path.join(__dirname, 'public', 'privacy.html')));
 app.get('/terms', (req, res) => res.sendFile(path.join(__dirname, 'public', 'terms.html')));

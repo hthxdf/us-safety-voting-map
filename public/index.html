@@ -10,6 +10,7 @@
   header { background: #16233f; color: #fff; padding: 18px 20px; position: relative; }
   header h1 { margin: 0 0 4px; font-size: 22px; }
   header p { margin: 0; opacity: .85; font-size: 14px; }
+  header .slogan { margin-top: 8px; opacity: 1; font-size: 15px; font-weight: 700; }
   .lang-switch { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
   .lang-switch button { background: transparent; border: 1px solid rgba(255,255,255,.55); color: #fff; border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
   .lang-switch button.active { background: #fff; color: #16233f; border-color: #fff; }
@@ -69,6 +70,7 @@
   <div class="lang-switch" id="langSwitch"></div>
   <h1 id="siteTitle">🗺️ 美国安全投票地图</h1>
   <p id="siteSubtitle">每个平台账号可以投两票：一票最安全、一票最危险，可以一次投完，也可以先投一票、以后再补另一票。每票投完锁定，不能更改。</p>
+  <p class="slogan" id="siteSlogan">你的一票，画出美国安全地图。</p>
 </header>
 <main>
   <div class="tabs" id="tabs"></div>
@@ -131,6 +133,7 @@ const I18N = {
 zh: {
   title: '美国安全投票地图',
   subtitle: '每个平台账号可以投两票：一票最安全、一票最危险，可以一次投完，也可以先投一票、以后再补另一票。每票投完锁定，不能更改。',
+  slogan: '你的一票，画出美国安全地图。',
   tabAll: '全部合计', mapTitle: '美国地图', legSafe: '偏安全', legDanger: '偏危险', legNone: '暂无投票',
   mapFallback: '地图边界加载失败，可能是网络打不开地图数据。下面的州列表一样可以投票。',
   mapNote: '点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。',
@@ -195,6 +198,7 @@ zh: {
 en: {
   title: 'US Safety Voting Map',
   subtitle: 'Each platform account can cast two votes — one for the safest state and one for the most dangerous — either together in one go, or one now and the other later. Each vote locks once cast and cannot be changed.',
+  slogan: "Your vote draws America's safety map.",
   tabAll: 'All combined', mapTitle: 'US Map', legSafe: 'Leaning safe', legDanger: 'Leaning dangerous', legNone: 'No votes yet',
   mapFallback: 'Map boundaries failed to load — the map data may be unreachable from your network. You can still vote from the state list below.',
   mapNote: 'Click a state on the map or pick from the list below. Colors follow the safety index for this platform (or the combined total): more safe votes lean green, more danger votes lean red.',
@@ -259,6 +263,7 @@ en: {
 es: {
   title: 'Mapa de votación de seguridad en EE. UU.',
   subtitle: 'Cada cuenta de plataforma puede emitir dos votos: uno por el estado más seguro y otro por el más peligroso, juntos en un solo envío o uno ahora y el otro después. Cada voto queda bloqueado y no se puede cambiar.',
+  slogan: 'Tu voto dibuja el mapa de seguridad de Estados Unidos.',
   tabAll: 'Total combinado', mapTitle: 'Mapa de EE. UU.', legSafe: 'Más seguro', legDanger: 'Más peligroso', legNone: 'Sin votos',
   mapFallback: 'No se pudieron cargar los límites del mapa; es posible que los datos no sean accesibles desde tu red. Puedes votar con la lista de estados.',
   mapNote: 'Haz clic en un estado del mapa o elígelo en la lista. Los colores siguen el índice de seguridad de esta plataforma (o el total combinado): más votos de seguridad, más verde; más votos de peligro, más rojo.',
@@ -432,6 +437,7 @@ function applyLang() {
   document.title = t('title');
   $('siteTitle').textContent = '🗺️ ' + t('title');
   $('siteSubtitle').textContent = t('subtitle');
+  $('siteSlogan').textContent = t('slogan');
   $('mapTitle').textContent = t('mapTitle');
   $('legSafe').textContent = t('legSafe');
   $('legDanger').textContent = t('legDanger');

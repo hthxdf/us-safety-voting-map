@@ -596,6 +596,14 @@ async function resolveAccount(platform, src) {
     const s = verifyTikTokSession(src.sessionId || src.tiktokSessionId);
     return { accountKey: `tiktok:${s.openId}`, displayName: s.displayName, verified: true };
   }
+  if (platform === 'tiktok') {
+    // TikTok votes REQUIRE a Login Kit session; a typed name is never
+    // accepted. The name-only fallback used to exist before review, but it
+    // let anyone invent TikTok names and pollute the public totals, so it
+    // is closed. X keeps the typed-name fallback (no X login exists, and
+    // X is hidden from the public UI and excluded from public totals).
+    throw Object.assign(new Error('请先用 TikTok 登录再投票'), { status: 401 });
+  }
   const name = normalizeAccountName(src.accountName || src.account);
   if (!name) throw Object.assign(new Error('请填写账号名'), { status: 400 });
   return { accountKey: name, displayName: String(src.accountName || src.account).trim(), verified: false };
@@ -846,12 +854,16 @@ app.post('/api/vote', async (req, res) => {
       verified = true;
     } else if (platform === 'tiktok' && (b.sessionId || b.tiktokSessionId)) {
       // TikTok votes with a Login Kit session are keyed by open_id.
-      // Without a session, TikTok still accepts a typed name (unverified),
-      // as before — until the TikTok app passes review.
       const s = verifyTikTokSession(b.sessionId || b.tiktokSessionId);
       accountKey = `tiktok:${s.openId}`;
       displayName = s.displayName;
       verified = true;
+    } else if (platform === 'tiktok') {
+      // TikTok votes REQUIRE a Login Kit session; a typed name is never
+      // accepted (see resolveAccount). The UI already blocks this, but the
+      // backend used to accept it, so anyone could invent TikTok names and
+      // pollute the public totals — that hole is now closed.
+      return res.status(401).json({ error: '请先用 TikTok 登录再投票' });
     } else {
       const name = normalizeAccountName(b.accountName || b.account);
       if (!name) return res.status(400).json({ error: '请填写账号名' });
@@ -893,6 +905,8 @@ app.get('/api/my-ballot', async (req, res) => {
     } else if (platform === 'tiktok' && (req.query.sessionId || req.query.tiktokSessionId)) {
       const s = verifyTikTokSession(req.query.sessionId || req.query.tiktokSessionId);
       accountKey = `tiktok:${s.openId}`;
+    } else if (platform === 'tiktok') {
+      return res.status(401).json({ error: '请先用 TikTok 登录再投票' });
     } else {
       const name = normalizeAccountName(req.query.accountName || req.query.account);
       if (!name) return res.status(400).json({ error: '请填写账号名' });

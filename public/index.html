@@ -845,13 +845,19 @@ function selectState(code) {
     safeState = code;
     lastPickedState = code;
     msg($('voteMsg'), '');
-    if (!dangerBallot) activePick = 'danger'; // simultaneous flow: pick safe, then danger
+    // Simultaneous flow: after the safe pick, move to danger — but only
+    // if danger is still unpicked. When both are already picked, stay on
+    // safe, so clicking another state changes the safe pick, not danger.
+    activePick = (!dangerState && !dangerBallot) ? 'danger' : 'safe';
   } else {
     if (dangerState === code) { lastPickedState = code; updateSelInfo(); paintMap(); return; }
     dangerState = code;
     lastPickedState = code;
     msg($('voteMsg'), '');
-    if (!safeBallot) activePick = 'safe';
+    // Same rule in reverse: after the danger pick, stay on danger when
+    // both are picked, so clicking another state changes the danger pick
+    // (the one just picked) instead of silently replacing the safe pick.
+    activePick = (!safeState && !safeBallot) ? 'safe' : 'danger';
   }
   updateSelInfo();
   paintMap();
@@ -1316,12 +1322,12 @@ function selectCity(name) {
     if (citySafe === name) { updateCitySelInfo(); paintCityList(); return; }
     citySafe = name;
     msg($('cityVoteMsg'), '');
-    if (!cityDangerBallot) cityActivePick = 'danger';
+    cityActivePick = (!cityDanger && !cityDangerBallot) ? 'danger' : 'safe';
   } else {
     if (cityDanger === name) { updateCitySelInfo(); paintCityList(); return; }
     cityDanger = name;
     msg($('cityVoteMsg'), '');
-    if (!citySafeBallot) cityActivePick = 'safe';
+    cityActivePick = (!citySafe && !citySafeBallot) ? 'safe' : 'danger';
   }
   updateCitySelInfo();
   paintCityList();

@@ -27,13 +27,16 @@
 // (non-sensitive) scopes, the OAuth app can be published for everyone
 // without verification review.
 
-// City voting (added 2026-12-11): inside a state, one platform account can
-// cast TWO city ballots — one 'safe' city and one 'danger' city — with the
-// same paired/locked rules as state voting, keyed by
-// UNIQUE(platform, account_key, state_code, choice). City votes are stored
-// separately and never change state totals or the state map. City names are
-// validated against public/cities.json (US Census Bureau places; English
-// only), so a vote can only name a real place in that state.
+// City voting: inside ONE state, one platform account can cast TWO city
+// ballots — one 'safe' city and one 'danger' city — with the same
+// paired/locked rules as state voting. One account may only ever vote
+// for cities in a single state: the first city vote locks the state for
+// that account, keyed by UNIQUE(platform, account_key, choice) plus an
+// app-level same-state check (a pair in one request is one state by
+// construction). City votes are stored separately and never change state
+// totals or the state map. City names are validated against
+// public/cities.json (US Census Bureau places; English only), so a vote
+// can only name a real place in that state.
 
 const path = require('path');
 const fs = require('fs');
@@ -182,7 +185,9 @@ async function dbInit() {
     await pgPool.query(`
       CREATE INDEX IF NOT EXISTS votes_results_idx ON votes (state_code, choice);
       CREATE INDEX IF NOT EXISTS votes_platform_results_idx ON votes (platform, state_code, choice);`);
-    // City votes: same paired/locked shape, scoped per state.
+    // City votes: same paired/locked shape, scoped to ONE state per
+    // account — UNIQUE(platform, account_key, choice) so an account gets
+    // at most one safe city and one danger city, both in the same state.
     await pgPool.query(`
       CREATE TABLE IF NOT EXISTS city_votes (
         id SERIAL PRIMARY KEY,
@@ -194,10 +199,23 @@ async function dbInit() {
         verified BOOLEAN NOT NULL DEFAULT FALSE,
         display_name TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        UNIQUE (platform, account_key, state_code, choice)
+        UNIQUE (platform, account_key, choice)
       );
       CREATE INDEX IF NOT EXISTS city_votes_results_idx ON city_votes (state_code, city, choice);
       CREATE INDEX IF NOT EXISTS city_votes_platform_results_idx ON city_votes (platform, state_code, city, choice);`);
+    // Migration from the old per-state rule
+    // UNIQUE(platform, account_key, state_code, choice), which let one
+    // account vote in every state: drop it and keep the one-state rule.
+    // Production has no city votes yet, so this cannot conflict.
+    await pgPool.query(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'city_votes_platform_account_key_state_code_choice_key') THEN
+          ALTER TABLE city_votes DROP CONSTRAINT city_votes_platform_account_key_state_code_choice_key;
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'city_votes_platform_account_key_choice_key') THEN
+          ALTER TABLE city_votes ADD CONSTRAINT city_votes_platform_account_key_choice_key UNIQUE (platform, account_key, choice);
+        END IF;
+      END $$`);
     return;
   }
   const dataDir = path.join(__dirname, 'data');
@@ -253,10 +271,34 @@ async function dbInit() {
         verified INTEGER NOT NULL DEFAULT 0,
         display_name TEXT,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        UNIQUE (platform, account_key, state_code, choice)
+        UNIQUE (platform, account_key, choice)
       );
       CREATE INDEX IF NOT EXISTS city_votes_results_idx ON city_votes (state_code, city, choice);
       CREATE INDEX IF NOT EXISTS city_votes_platform_results_idx ON city_votes (platform, state_code, city, choice);`);
+    // Migration from the old per-state UNIQUE(platform, account_key,
+    // state_code, choice): rebuild the table if the old shape is present.
+    // If existing rows conflict with the one-state rule the rebuild
+    // fails and the old table stays — the app-level check below still
+    // enforces one state per account.
+    try {
+      const row = sqlite.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='city_votes'").get();
+      if (row && row.sql && /UNIQUE\s*\(\s*platform\s*,\s*account_key\s*,\s*state_code\s*,\s*choice\s*\)/i.test(row.sql)) {
+        sqlite.exec(`
+          CREATE TABLE city_votes_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            platform TEXT NOT NULL, account_key TEXT NOT NULL,
+            state_code TEXT NOT NULL, city TEXT NOT NULL,
+            choice TEXT NOT NULL CHECK (choice IN ('safe','danger')),
+            verified INTEGER NOT NULL DEFAULT 0, display_name TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (platform, account_key, choice)
+          );
+          INSERT INTO city_votes_new (id, platform, account_key, state_code, city, choice, verified, display_name, created_at)
+            SELECT id, platform, account_key, state_code, city, choice, verified, display_name, created_at FROM city_votes;
+          DROP TABLE city_votes;
+          ALTER TABLE city_votes_new RENAME TO city_votes;`);
+      }
+    } catch (e) { /* old shape stays; app-level check still enforces the rule */ }
   } else {
     dbKind = 'json-file';
     jsonStore = openJsonStore(path.join(dataDir, 'votes.json'));
@@ -373,6 +415,27 @@ function rowToCityBallot(r) {
   };
 }
 
+async function dbGetAllCityBallots(platform, accountKey) {
+  // All city ballots for one account, across states. An account may only
+  // ever vote in one state, so this is normally 0–2 rows, all in the
+  // same state; it is what the one-state rule is checked against.
+  if (dbKind === 'postgres') {
+    const { rows } = await pgPool.query(
+      'SELECT * FROM city_votes WHERE platform = $1 AND account_key = $2 ORDER BY choice',
+      [platform, accountKey]);
+    return rows.map(rowToCityBallot);
+  }
+  if (cityJsonStore) {
+    return cityJsonStore.rows
+      .filter((r) => r.platform === platform && r.account_key === accountKey)
+      .map(rowToCityBallot);
+  }
+  const rows = sqlite.prepare(
+    'SELECT * FROM city_votes WHERE platform = ? AND account_key = ? ORDER BY choice')
+    .all(platform, accountKey);
+  return rows.map(rowToCityBallot);
+}
+
 async function dbGetCityBallots(platform, accountKey, stateCode) {
   if (dbKind === 'postgres') {
     const { rows } = await pgPool.query(
@@ -392,11 +455,17 @@ async function dbGetCityBallots(platform, accountKey, stateCode) {
 }
 
 async function dbInsertCityVote(v) {
-  // Mirrors dbInsertVote, scoped per state: {ballot}, {alreadyVoted},
-  // or {sameCity} when the same city was already voted in the other category.
-  const existing = await dbGetCityBallots(v.platform, v.accountKey, v.stateCode);
+  // Mirrors dbInsertVote, with the one-state rule: {ballot},
+  // {alreadyVoted}, {sameCity} when the same city was already voted in
+  // the other category, or {stateLocked} when the account already voted
+  // for cities in a different state. The DB unique constraint
+  // (platform, account_key, choice) is the backstop for the category
+  // lock; the state check below is the backstop for the one-state rule.
+  const existing = await dbGetAllCityBallots(v.platform, v.accountKey);
   const sameChoice = existing.find((b) => b.choice === v.choice);
   if (sameChoice) return { alreadyVoted: true, ballot: sameChoice };
+  const otherState = existing.find((b) => b.stateCode !== v.stateCode);
+  if (otherState) return { stateLocked: true, ballot: otherState };
   const oppositeSameCity = existing.find((b) => b.choice !== v.choice && b.city === v.city);
   if (oppositeSameCity) return { sameCity: true, ballot: oppositeSameCity };
   if (dbKind === 'postgres') {
@@ -442,14 +511,15 @@ async function dbInsertCityVote(v) {
 }
 
 async function dbInsertCityVotes(list) {
-  const inserted = [], already = [], sameCity = [];
+  const inserted = [], already = [], sameCity = [], stateLocked = [];
   for (const v of list) {
     const r = await dbInsertCityVote(v);
-    if (r.ballot && !r.alreadyVoted && !r.sameCity) inserted.push(r.ballot);
+    if (r.ballot && !r.alreadyVoted && !r.sameCity && !r.stateLocked) inserted.push(r.ballot);
     else if (r.alreadyVoted) already.push(r.ballot);
     else if (r.sameCity) sameCity.push(r.ballot);
+    else if (r.stateLocked) stateLocked.push(r.ballot);
   }
-  return { inserted, already, sameCity };
+  return { inserted, already, sameCity, stateLocked };
 }
 
 async function dbCityResults(stateCode, view) {
@@ -1022,7 +1092,11 @@ app.post('/api/city-vote', cityVoteLimiter, async (req, res) => {
       platform, accountKey: me.accountKey, stateCode, city: r.city,
       choice: r.choice, verified: me.verified, displayName: me.displayName,
     })));
-    const ballots = await dbGetCityBallots(platform, me.accountKey, stateCode);
+    const ballots = await dbGetAllCityBallots(platform, me.accountKey);
+    if (result.stateLocked.length && !result.inserted.length) {
+      const locked = result.stateLocked[0];
+      return res.status(400).json({ error: 'city_state_locked', message: `该账号已在${STATE_BY_CODE[locked.stateCode].name}投过城市票，城市票只能选一个州`, stateCode: locked.stateCode, ballots, ballot: locked });
+    }
     if (result.sameCity.length && !result.inserted.length) {
       return res.status(400).json({ error: 'same_city', message: '同一个城市不能同时是最安全又是最危险，请换一个城市', ballots, ballot: result.sameCity[0] });
     }
@@ -1044,7 +1118,11 @@ app.get('/api/my-city-ballot', ballotLookupLimiter, async (req, res) => {
     const stateCode = String(req.query.state || req.query.stateCode || '').toUpperCase();
     if (!STATE_BY_CODE[stateCode]) return res.status(400).json({ error: '州无效' });
     const me = await resolveAccount(platform, req.query);
-    const ballots = await dbGetCityBallots(platform, me.accountKey, stateCode);
+    // Return ALL of the account's city ballots, not just this state's:
+    // an account's city votes live in exactly one state, and the caller
+    // needs to know which one (e.g. to show "locked to California"
+    // when the user opens another state's city view).
+    const ballots = await dbGetAllCityBallots(platform, me.accountKey);
     res.json({ ballots, ballot: ballots[0] || null });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || '查询失败' });

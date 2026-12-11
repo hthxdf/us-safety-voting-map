@@ -175,7 +175,8 @@ zh: {
   cityOpenBtn: '进入{state}的城市投票 →', cityOpenBtnDisabled: '先选一个州，再进城市投票',
   mapAria: '美国地图', stateList: '州列表', vote: '投票',
   cityTitle: '{state} 城市投票', cityBack: '← 返回州地图',
-  cityNote: '城市票和州票分开算：在这个州里选一个最安全城市、一个最危险城市，规则和州投票一样，每类锁一次。',
+  cityNote: '城市票和州票分开算：在这个州里选一个最安全城市、一个最危险城市，规则和州投票一样，每类锁一次。一个账号只能选一个州投城市票，第一次投城市票就锁定这个州。',
+  cityLockedOtherState: '你的城市票已锁定在{state}，不能再在别的州投城市票。',
   cityTopTitle: '大城市（人口最多前 10 名）', citySearchTitle: '搜索这个州的所有城市 / 城镇',
   citySearchPlaceholder: '输入城市名，例如 Springfield',
   citySearchHint: '从名单里点一个城市才能选，输名字本身不算选。',
@@ -255,7 +256,8 @@ en: {
   cityOpenBtn: 'Vote for cities in {state} →', cityOpenBtnDisabled: 'Pick a state first, then vote for its cities',
   mapAria: 'US map', stateList: 'State List', vote: 'Vote',
   cityTitle: '{state} City Voting', cityBack: '← Back to the state map',
-  cityNote: 'City votes count separately from state votes: pick one safest city and one most dangerous city in this state. Same rules as state voting — each category locks once.',
+  cityNote: 'City votes count separately from state votes: pick one safest city and one most dangerous city in this state. Same rules as state voting — each category locks once. One account can only vote for cities in one state; your first city vote locks that state.',
+  cityLockedOtherState: 'Your city votes are locked to {state} — you cannot vote for cities in another state.',
   cityTopTitle: 'Largest cities (top 10 by population)', citySearchTitle: 'Search all cities / towns in this state',
   citySearchPlaceholder: 'Type a city name, e.g. Springfield',
   citySearchHint: 'Tap a city from the list to pick it — typing alone does not select one.',
@@ -335,7 +337,8 @@ es: {
   cityOpenBtn: 'Votar por ciudades de {state} →', cityOpenBtnDisabled: 'Elige primero un estado y luego vota por sus ciudades',
   mapAria: 'Mapa de EE. UU.', stateList: 'Lista de estados', vote: 'Votar',
   cityTitle: 'Votación de ciudades en {state}', cityBack: '← Volver al mapa de estados',
-  cityNote: 'Los votos de ciudades se cuentan por separado de los votos de estados: elige una ciudad más segura y una más peligrosa en este estado. Las mismas reglas que la votación de estados: cada categoría se bloquea una vez.',
+  cityNote: 'Los votos de ciudades se cuentan por separado de los votos de estados: elige una ciudad más segura y una más peligrosa en este estado. Las mismas reglas que la votación de estados: cada categoría se bloquea una vez. Una cuenta solo puede votar por ciudades de un estado; tu primer voto de ciudad bloquea ese estado.',
+  cityLockedOtherState: 'Tus votos de ciudades están bloqueados en {state}; no puedes votar por ciudades de otro estado.',
   cityTopTitle: 'Ciudades más grandes (top 10 por población)', citySearchTitle: 'Buscar todas las ciudades / pueblos de este estado',
   citySearchPlaceholder: 'Escribe el nombre de una ciudad, p. ej., Springfield',
   citySearchHint: 'Toca una ciudad de la lista para elegirla; solo escribir no la selecciona.',
@@ -1155,6 +1158,7 @@ $('btnVote').onclick = async () => {
 // fills the state pick, so state voting is unaffected. City names are
 // English only and must come from cities.json.
 let cityState = null;
+let cityLockedState = null; // the one state this account may vote cities in (null = not locked yet)
 let citySafe = null;
 let cityDanger = null;
 let cityActivePick = 'safe';
@@ -1195,6 +1199,7 @@ function updateCityAuthNote() {
 function openCityView(code) {
   const firstOpen = cityState !== code;
   cityState = code;
+  cityLockedState = null;
   citySafe = null; cityDanger = null; cityActivePick = 'safe';
   myCityBallots = []; citySafeBallot = null; cityDangerBallot = null;
   $('cityView').style.display = '';
@@ -1287,6 +1292,13 @@ function newCityPicks() {
 function updateCitySelInfo() {
   const btn = $('cityBtnVote');
   if (!btn) return;
+  if (cityLockedState) {
+    $('citySelInfo').innerHTML = `<span style="font-size:13px;color:#555">${t('cityLockedOtherState', { state: cityDisplayName(cityLockedState) })}</span>`;
+    btn.disabled = true;
+    $('cityBtnSafe').disabled = true;
+    $('cityBtnDanger').disabled = true;
+    return;
+  }
   const chip = (kind, name, locked) => {
     const label = kind === 'safe' ? t('choiceSafe') : t('choiceDanger');
     if (!name) return `<span class="pick-chip empty">${label}：${t('notPicked')}</span>`;
@@ -1306,6 +1318,10 @@ function updateCitySelInfo() {
   $('cityBtnDanger').disabled = !!cityDangerBallot;
 }
 function selectCity(name) {
+  if (cityLockedState) {
+    msg($('cityVoteMsg'), t('cityLockedOtherState', { state: cityDisplayName(cityLockedState) }), 'err');
+    return;
+  }
   let target = cityActivePick;
   if (target === 'safe' && citySafeBallot) target = 'danger';
   if (target === 'danger' && cityDangerBallot) target = 'safe';
@@ -1375,11 +1391,20 @@ async function checkMyCityBallot() {
     const data = await res.json();
     const ballots = data.ballots || (data.ballot ? [data.ballot] : []);
     if (ballots.length) showCityBallots(ballots);
-    else { $('cityBallotCard').style.display = 'none'; }
+    else {
+      // No city ballots for this platform: clear any lock left over
+      // from another platform's ballots. (Do not clear the picks the
+      // user may just have made in this view.)
+      cityLockedState = null;
+      myCityBallots = []; citySafeBallot = null; cityDangerBallot = null;
+      $('cityBallotCard').style.display = 'none';
+      updateCitySelInfo();
+    }
   } catch (e) { /* ignore */ }
 }
 function resetCityPicks() {
   citySafe = null; cityDanger = null; cityActivePick = 'safe';
+  cityLockedState = null;
   myCityBallots = []; citySafeBallot = null; cityDangerBallot = null;
   if ($('cityBallotCard')) $('cityBallotCard').style.display = 'none';
   updateCitySelInfo();
@@ -1389,12 +1414,19 @@ function showCityBallots(ballots) {
   myCityBallots = ballots || [];
   citySafeBallot = myCityBallots.find((b) => b.choice === 'safe') || null;
   cityDangerBallot = myCityBallots.find((b) => b.choice === 'danger') || null;
-  if (citySafeBallot) citySafe = citySafeBallot.city;
-  if (cityDangerBallot) cityDanger = cityDangerBallot.city;
+  // One-state rule: if this account's city votes live in another state,
+  // this state's city view is read-only for them — show the locked
+  // ballots, but do not fill this state's picks with another state's cities.
+  cityLockedState = (myCityBallots.length && myCityBallots[0].stateCode !== cityState)
+    ? myCityBallots[0].stateCode : null;
+  if (!cityLockedState) {
+    if (citySafeBallot) citySafe = citySafeBallot.city;
+    if (cityDangerBallot) cityDanger = cityDangerBallot.city;
+  }
   cityActivePick = citySafeBallot ? 'danger' : 'safe';
   if (cityDangerBallot && !citySafeBallot) cityActivePick = 'safe';
   $('cityBallotText').textContent = myCityBallots.map((b) =>
-    `${PLATFORM_LABEL[b.platform] || b.platform} · ${b.displayName || ''} · ${b.city} · ${b.choice === 'safe' ? t('choiceSafe') : t('choiceDanger')} · ${b.createdAt || ''}`).join('； ');
+    `${PLATFORM_LABEL[b.platform] || b.platform} · ${b.displayName || ''} · ${cityDisplayName(b.stateCode)} ${b.city} · ${b.choice === 'safe' ? t('choiceSafe') : t('choiceDanger')} · ${b.createdAt || ''}`).join('； ');
   $('cityVerifiedBadge').style.display = myCityBallots.some((b) => b.verified) ? '' : 'none';
   $('cityBallotCard').style.display = '';
   updateCitySelInfo();
@@ -1411,6 +1443,10 @@ $('citySearch').addEventListener('keydown', (e) => {
 });
 $('cityBtnVote').onclick = async () => {
   const m = $('cityVoteMsg');
+  if (cityLockedState) {
+    msg(m, t('cityLockedOtherState', { state: cityDisplayName(cityLockedState) }), 'err');
+    return;
+  }
   const votes = newCityPicks();
   if (!votes.length) { msg(m, t('pickCity'), 'err'); return; }
   if (citySafe && cityDanger && citySafe === cityDanger) { msg(m, t('sameCity'), 'err'); return; }
@@ -1442,6 +1478,7 @@ $('cityBtnVote').onclick = async () => {
       else if (data.ballot) showCityBallots([data.ballot]);
       const errMsg = data.error === 'same_city' ? t('sameCity')
         : data.error === 'already_voted' ? t('alreadyVoted')
+        : data.error === 'city_state_locked' ? t('cityLockedOtherState', { state: cityDisplayName(data.stateCode || cityState) })
         : data.error === '城市无效' ? t('cityNoMatch')
         : translateServerMsg(data.message || data.error);
       msg(m, errMsg || t('voteFailed'), 'err');

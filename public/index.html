@@ -97,6 +97,7 @@
       <button id="btnSafe" type="button">✅ 最安全</button>
       <button id="btnDanger" type="button">⚠️ 最危险</button>
     </div>
+    <button class="btn-google" id="btnCity" type="button" style="width:100%">先选一个州，再进城市投票</button>
     <div id="authArea"></div>
     <button class="btn-vote" id="btnVote" type="button">确认投票（锁定，不可更改）</button>
     <div class="msg" id="voteMsg"></div>
@@ -170,7 +171,8 @@ zh: {
   slogan: '你的一票，画出美国安全地图。',
   tabAll: '全部合计', mapTitle: '美国地图', legSafe: '偏安全', legDanger: '偏危险', legNone: '暂无投票',
   mapFallback: '地图边界加载失败，可能是网络打不开地图数据。下面的州列表一样可以投票。',
-  mapNote: '点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。点一个州还会打开它的城市投票。',
+  mapNote: '点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。点州只选州票；想投城市票，点下面“进入城市投票”按钮。',
+  cityOpenBtn: '进入{state}的城市投票 →', cityOpenBtnDisabled: '先选一个州，再进城市投票',
   mapAria: '美国地图', stateList: '州列表', vote: '投票',
   cityTitle: '{state} 城市投票', cityBack: '← 返回州地图',
   cityNote: '城市票和州票分开算：在这个州里选一个最安全城市、一个最危险城市，规则和州投票一样，每类锁一次。',
@@ -249,7 +251,8 @@ en: {
   slogan: "Your vote draws America's safety map.",
   tabAll: 'All combined', mapTitle: 'US Map', legSafe: 'Leaning safe', legDanger: 'Leaning dangerous', legNone: 'No votes yet',
   mapFallback: 'Map boundaries failed to load — the map data may be unreachable from your network. You can still vote from the state list below.',
-  mapNote: 'Click a state on the map or pick from the list below. Colors follow the safety index for this platform (or the combined total): more safe votes lean green, more danger votes lean red. Clicking a state also opens its city voting.',
+  mapNote: 'Click a state on the map or pick from the list below. Colors follow the safety index for this platform (or the combined total): more safe votes lean green, more danger votes lean red. Clicking a state only picks the state vote; to vote for cities, use the “Vote for cities” button below.',
+  cityOpenBtn: 'Vote for cities in {state} →', cityOpenBtnDisabled: 'Pick a state first, then vote for its cities',
   mapAria: 'US map', stateList: 'State List', vote: 'Vote',
   cityTitle: '{state} City Voting', cityBack: '← Back to the state map',
   cityNote: 'City votes count separately from state votes: pick one safest city and one most dangerous city in this state. Same rules as state voting — each category locks once.',
@@ -328,7 +331,8 @@ es: {
   slogan: 'Tu voto dibuja el mapa de seguridad de Estados Unidos.',
   tabAll: 'Total combinado', mapTitle: 'Mapa de EE. UU.', legSafe: 'Más seguro', legDanger: 'Más peligroso', legNone: 'Sin votos',
   mapFallback: 'No se pudieron cargar los límites del mapa; es posible que los datos no sean accesibles desde tu red. Puedes votar con la lista de estados.',
-  mapNote: 'Haz clic en un estado del mapa o elígelo en la lista. Los colores siguen el índice de seguridad de esta plataforma (o el total combinado): más votos de seguridad, más verde; más votos de peligro, más rojo. Al hacer clic en un estado también se abre su votación de ciudades.',
+  mapNote: 'Haz clic en un estado del mapa o elígelo en la lista. Los colores siguen el índice de seguridad de esta plataforma (o el total combinado): más votos de seguridad, más verde; más votos de peligro, más rojo. Hacer clic en un estado solo elige el voto de estado; para votar por ciudades, usa el botón «Votar por ciudades» de abajo.',
+  cityOpenBtn: 'Votar por ciudades de {state} →', cityOpenBtnDisabled: 'Elige primero un estado y luego vota por sus ciudades',
   mapAria: 'Mapa de EE. UU.', stateList: 'Lista de estados', vote: 'Votar',
   cityTitle: 'Votación de ciudades en {state}', cityBack: '← Volver al mapa de estados',
   cityNote: 'Los votos de ciudades se cuentan por separado de los votos de estados: elige una ciudad más segura y una más peligrosa en este estado. Las mismas reglas que la votación de estados: cada categoría se bloquea una vez.',
@@ -469,6 +473,7 @@ let view = 'all';
 let votePlatform = 'youtube';
 let safeState = null;
 let dangerState = null;
+let lastPickedState = null; // most recently clicked state; the city button opens its city view
 let activePick = 'safe'; // which category the next map/list click fills
 let results = null;
 let myBallots = [];
@@ -571,7 +576,7 @@ function applyLang() {
   paintMap();
 }
 function resetPicks() {
-  safeState = null; dangerState = null; activePick = 'safe';
+  safeState = null; dangerState = null; lastPickedState = null; activePick = 'safe';
   myBallots = []; safeBallot = null; dangerBallot = null;
   $('ballotCard').style.display = 'none';
   $('voteCard').style.display = '';
@@ -622,6 +627,18 @@ function updateSelInfo() {
   $('btnDanger').classList.toggle('on', activePick === 'danger');
   $('btnSafe').disabled = !!safeBallot;
   $('btnDanger').disabled = !!dangerBallot;
+  updateCityButton();
+}
+function updateCityButton() {
+  const b = $('btnCity');
+  if (!b) return;
+  if (!lastPickedState) {
+    b.textContent = t('cityOpenBtnDisabled');
+    b.disabled = true;
+    return;
+  }
+  b.disabled = false;
+  b.textContent = t('cityOpenBtn', { state: stateName(lastPickedState) + ' ' + lastPickedState });
 }
 
 // ---------- tabs ----------
@@ -824,23 +841,27 @@ function selectState(code) {
     return;
   }
   if (target === 'safe') {
-    if (safeState === code) { updateSelInfo(); paintMap(); openCityView(code); return; }
+    if (safeState === code) { lastPickedState = code; updateSelInfo(); paintMap(); return; }
     safeState = code;
+    lastPickedState = code;
     msg($('voteMsg'), '');
     if (!dangerBallot) activePick = 'danger'; // simultaneous flow: pick safe, then danger
   } else {
-    if (dangerState === code) { updateSelInfo(); paintMap(); openCityView(code); return; }
+    if (dangerState === code) { lastPickedState = code; updateSelInfo(); paintMap(); return; }
     dangerState = code;
+    lastPickedState = code;
     msg($('voteMsg'), '');
     if (!safeBallot) activePick = 'safe';
   }
   updateSelInfo();
   paintMap();
-  // Clicking a state also opens its city view (city votes are separate).
-  openCityView(code);
+  // Clicking a state only picks the state vote now. The city view opens
+  // only from the dedicated button, so picking a second state no longer
+  // yanks the page down to the city card.
 }
 $('btnSafe').onclick = () => setActivePick('safe');
 $('btnDanger').onclick = () => setActivePick('danger');
+$('btnCity').onclick = () => { if (lastPickedState) openCityView(lastPickedState); };
 
 function renderVotePlatforms() {
   const row = $('votePlatforms');
@@ -1122,9 +1143,10 @@ $('btnVote').onclick = async () => {
 
 // ---------- city voting ----------
 // City votes live in a separate card (#cityView) and a separate table
-// (city_votes). Clicking a state (map or list) opens its city view; the
-// state pick itself is still filled by selectState, so state voting is
-// unaffected. City names are English only and must come from cities.json.
+// (city_votes). The city view opens only from the dedicated button in the
+// vote card (for the most recently picked state); clicking a state only
+// fills the state pick, so state voting is unaffected. City names are
+// English only and must come from cities.json.
 let cityState = null;
 let citySafe = null;
 let cityDanger = null;

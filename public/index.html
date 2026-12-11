@@ -62,6 +62,8 @@
   .rank li { margin: 3px 0; font-size: 14px; }
   .totals { font-size: 14px; color: #555; }
   .note { font-size: 13px; color: #666; }
+  .btn-back { background: #fff; color: #16233f; border: 1px solid #16233f; border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; margin-bottom: 10px; }
+  .city-search-results button { font-size: 13px; }
   @media (max-width: 640px) { .rank { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -106,6 +108,36 @@
     <p class="note" id="lockedNote">每类票投完就锁死，没有修改或撤回入口。另一类没投的话，还可以在上面继续投。换平台、换账号可以按各平台各算各的规则再投。</p>
   </div>
 
+  <div class="card" id="cityView" style="display:none">
+    <h2 id="cityTitle">城市投票</h2>
+    <button class="btn-back" id="cityBack" type="button">← 返回州地图</button>
+    <p class="note" id="cityNote">城市票和州票分开算：在这个州里选一个最安全城市、一个最危险城市，规则和州投票一样，每类锁一次。</p>
+    <p class="note" id="cityAuthNote"></p>
+    <h3 id="cityTopTitle">大城市（人口最多前 10 名）</h3>
+    <div class="states" id="cityList"></div>
+    <h3 id="citySearchTitle">搜索这个州的所有城市 / 城镇</h3>
+    <input type="text" id="citySearch" placeholder="输入城市名，例如 Springfield" autocomplete="off">
+    <p class="note" id="citySearchHint">从名单里点一个城市才能选，输名字本身不算选。</p>
+    <div class="states city-search-results" id="citySearchResults" style="margin-top:8px"></div>
+    <p id="citySelInfo"></p>
+    <div class="choice-row">
+      <button id="cityBtnSafe" type="button">✅ 最安全</button>
+      <button id="cityBtnDanger" type="button">⚠️ 最危险</button>
+    </div>
+    <button class="btn-vote" id="cityBtnVote" type="button">确认投票（锁定，不可更改）</button>
+    <div class="msg" id="cityVoteMsg"></div>
+    <div class="locked" id="cityBallotCard" style="display:none; border: 2px solid #137333; background: #e6f4ea; border-radius: 12px; padding: 16px; margin-top: 12px;">
+      <h2 style="margin:0 0 8px; font-size:17px;"><span id="cityLockedTitle">已锁定的城市票</span> <span class="badge" id="cityVerifiedBadge" style="display:none">已通过平台登录验证</span></h2>
+      <p id="cityBallotText" style="margin:0"></p>
+    </div>
+    <h3 id="cityLeaderboardTitle" style="margin-top:16px">城市榜单</h3>
+    <p class="totals" id="cityTotals"></p>
+    <div class="rank">
+      <div><h3 id="cityRankSafeTitle">最安全 Top 5</h3><ol id="cityRankSafe"></ol></div>
+      <div><h3 id="cityRankDangerTitle">最危险 Top 5</h3><ol id="cityRankDanger"></ol></div>
+    </div>
+  </div>
+
   <div class="card">
     <h2 id="leaderboardTitle">榜单</h2>
     <p class="totals" id="totals"></p>
@@ -138,8 +170,18 @@ zh: {
   slogan: '你的一票，画出美国安全地图。',
   tabAll: '全部合计', mapTitle: '美国地图', legSafe: '偏安全', legDanger: '偏危险', legNone: '暂无投票',
   mapFallback: '地图边界加载失败，可能是网络打不开地图数据。下面的州列表一样可以投票。',
-  mapNote: '点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。',
+  mapNote: '点地图上的州，或从下面列表里选。颜色按该平台（或全部合计）的安全指数着色：安全票多偏绿，危险票多偏红。点一个州还会打开它的城市投票。',
   mapAria: '美国地图', stateList: '州列表', vote: '投票',
+  cityTitle: '{state} 城市投票', cityBack: '← 返回州地图',
+  cityNote: '城市票和州票分开算：在这个州里选一个最安全城市、一个最危险城市，规则和州投票一样，每类锁一次。',
+  cityTopTitle: '大城市（人口最多前 10 名）', citySearchTitle: '搜索这个州的所有城市 / 城镇',
+  citySearchPlaceholder: '输入城市名，例如 Springfield',
+  citySearchHint: '从名单里点一个城市才能选，输名字本身不算选。',
+  cityNoMatch: '没有找到这个城市，换个拼写试试。',
+  cityTotals: '这个州的城市票合计 {all} 票 · TikTok {t} · YouTube {y}',
+  cityLockedTitle: '已锁定的城市票', cityLeaderboard: '城市榜单',
+  cityAuthNote: '当前平台：{platform}。请先在上面州投票区登录，再投城市票。',
+  cityAuthLoggedIn: '当前平台：{platform}，已登录：{name}。',
   noState: '还没有选州。请先点「✅ 最安全」选一个最安全州，选完会自动切到最危险。',
   selected: '已选：{name}（{code}）',
   safest: '✅ 最安全', mostDangerous: '⚠️ 最危险',
@@ -198,6 +240,8 @@ zh: {
   voteOk: '投票成功，已锁定。', networkError: '网络错误，投票未提交。', voteFailed: '投票失败',
   alreadyVoted: '该账号这一类已经投过，不能更改',
   choiceSafe: '最安全', choiceDanger: '最危险',
+  sameCity: '同一个城市不能同时是最安全又是最危险，请换一个城市。',
+  pickCity: '请先选一个城市。',
 },
 en: {
   title: 'US Safety Voting Map',
@@ -205,8 +249,18 @@ en: {
   slogan: "Your vote draws America's safety map.",
   tabAll: 'All combined', mapTitle: 'US Map', legSafe: 'Leaning safe', legDanger: 'Leaning dangerous', legNone: 'No votes yet',
   mapFallback: 'Map boundaries failed to load — the map data may be unreachable from your network. You can still vote from the state list below.',
-  mapNote: 'Click a state on the map or pick from the list below. Colors follow the safety index for this platform (or the combined total): more safe votes lean green, more danger votes lean red.',
+  mapNote: 'Click a state on the map or pick from the list below. Colors follow the safety index for this platform (or the combined total): more safe votes lean green, more danger votes lean red. Clicking a state also opens its city voting.',
   mapAria: 'US map', stateList: 'State List', vote: 'Vote',
+  cityTitle: '{state} City Voting', cityBack: '← Back to the state map',
+  cityNote: 'City votes count separately from state votes: pick one safest city and one most dangerous city in this state. Same rules as state voting — each category locks once.',
+  cityTopTitle: 'Largest cities (top 10 by population)', citySearchTitle: 'Search all cities / towns in this state',
+  citySearchPlaceholder: 'Type a city name, e.g. Springfield',
+  citySearchHint: 'Tap a city from the list to pick it — typing alone does not select one.',
+  cityNoMatch: 'No city found — try a different spelling.',
+  cityTotals: 'City votes in this state: {all} total · TikTok {t} · YouTube {y}',
+  cityLockedTitle: 'Your locked city votes', cityLeaderboard: 'City Leaderboard',
+  cityAuthNote: 'Current platform: {platform}. Please log in in the state voting section above before voting for cities.',
+  cityAuthLoggedIn: 'Current platform: {platform}, logged in as {name}.',
   noState: 'No state selected yet. Tap “✅ Safest” and pick a safest state first — it will switch to most dangerous automatically.',
   selected: 'Selected: {name} ({code})',
   safest: '✅ Safest', mostDangerous: '⚠️ Most dangerous',
@@ -265,6 +319,8 @@ en: {
   voteOk: 'Vote submitted and locked.', networkError: 'Network error — vote not submitted.', voteFailed: 'Vote failed',
   alreadyVoted: 'This account has already voted in this category and cannot change it',
   choiceSafe: 'Safest', choiceDanger: 'Most dangerous',
+  sameCity: 'The same city cannot be both the safest and the most dangerous — please pick a different one.',
+  pickCity: 'Please pick a city first.',
 },
 es: {
   title: 'Mapa de votación de seguridad en EE. UU.',
@@ -272,8 +328,18 @@ es: {
   slogan: 'Tu voto dibuja el mapa de seguridad de Estados Unidos.',
   tabAll: 'Total combinado', mapTitle: 'Mapa de EE. UU.', legSafe: 'Más seguro', legDanger: 'Más peligroso', legNone: 'Sin votos',
   mapFallback: 'No se pudieron cargar los límites del mapa; es posible que los datos no sean accesibles desde tu red. Puedes votar con la lista de estados.',
-  mapNote: 'Haz clic en un estado del mapa o elígelo en la lista. Los colores siguen el índice de seguridad de esta plataforma (o el total combinado): más votos de seguridad, más verde; más votos de peligro, más rojo.',
+  mapNote: 'Haz clic en un estado del mapa o elígelo en la lista. Los colores siguen el índice de seguridad de esta plataforma (o el total combinado): más votos de seguridad, más verde; más votos de peligro, más rojo. Al hacer clic en un estado también se abre su votación de ciudades.',
   mapAria: 'Mapa de EE. UU.', stateList: 'Lista de estados', vote: 'Votar',
+  cityTitle: 'Votación de ciudades en {state}', cityBack: '← Volver al mapa de estados',
+  cityNote: 'Los votos de ciudades se cuentan por separado de los votos de estados: elige una ciudad más segura y una más peligrosa en este estado. Las mismas reglas que la votación de estados: cada categoría se bloquea una vez.',
+  cityTopTitle: 'Ciudades más grandes (top 10 por población)', citySearchTitle: 'Buscar todas las ciudades / pueblos de este estado',
+  citySearchPlaceholder: 'Escribe el nombre de una ciudad, p. ej., Springfield',
+  citySearchHint: 'Toca una ciudad de la lista para elegirla; solo escribir no la selecciona.',
+  cityNoMatch: 'No se encontró esa ciudad; prueba otra ortografía.',
+  cityTotals: 'Votos de ciudades en este estado: {all} en total · TikTok {t} · YouTube {y}',
+  cityLockedTitle: 'Tus votos de ciudades bloqueados', cityLeaderboard: 'Clasificación de ciudades',
+  cityAuthNote: 'Plataforma actual: {platform}. Inicia sesión en la sección de votación de estados de arriba antes de votar por ciudades.',
+  cityAuthLoggedIn: 'Plataforma actual: {platform}, sesión iniciada como {name}.',
   noState: 'Aún no has elegido un estado. Toca «✅ Más seguro» y elige primero el estado más seguro; cambiará automáticamente al más peligroso.',
   selected: 'Elegido: {name} ({code})',
   safest: '✅ Más seguro', mostDangerous: '⚠️ Más peligroso',
@@ -332,6 +398,8 @@ es: {
   voteOk: 'Voto enviado y bloqueado.', networkError: 'Error de red; el voto no se envió.', voteFailed: 'Error al votar',
   alreadyVoted: 'Esta cuenta ya votó en esta categoría y no se puede cambiar',
   choiceSafe: 'Más seguro', choiceDanger: 'Más peligroso',
+  sameCity: 'La misma ciudad no puede ser a la vez la más segura y la más peligrosa; elige otra ciudad.',
+  pickCity: 'Elige primero una ciudad.',
 },
 };
 const LANGS = [['zh', '中文'], ['en', 'English'], ['es', 'Español']];
@@ -354,6 +422,7 @@ const SERVER_MSG = {
   '该账号这一类已经投过，不能更改': 'alreadyVoted',
   '该账号已投过一票，不能更改': 'alreadyVoted',
   '同一个州不能同时是最安全又是最危险，请换一个州': 'sameState',
+  '同一个城市不能同时是最安全又是最危险，请换一个城市': 'sameCity',
   '投票失败': 'voteFailed', '平台无效': 'pickState', '州无效': 'pickState',
   '请选择 最安全 或 最危险': 'pickChoice', '请填写账号名': 'enterAccount',
   '查询失败': 'voteFailed', '网络错误，投票未提交。': 'networkError',
@@ -469,6 +538,24 @@ function applyLang() {
   $('whyFb').textContent = t('whyFb');
   $('whyX').textContent = t('whyX');
   $('whyOpen').textContent = t('whyOpen');
+  if (cityState) {
+    $('cityTitle').textContent = t('cityTitle', { state: cityDisplayName(cityState) });
+    $('cityBack').textContent = t('cityBack');
+    $('cityNote').textContent = t('cityNote');
+    $('cityTopTitle').textContent = t('cityTopTitle');
+    $('citySearchTitle').textContent = t('citySearchTitle');
+    $('citySearch').placeholder = t('citySearchPlaceholder');
+    $('citySearchHint').textContent = t('citySearchHint');
+    $('cityLockedTitle').textContent = t('cityLockedTitle');
+    $('cityLeaderboardTitle').textContent = t('cityLeaderboard');
+    $('cityRankSafeTitle').textContent = t('rankSafe');
+    $('cityRankDangerTitle').textContent = t('rankDanger');
+    updateCityAuthNote();
+    updateCitySelInfo();
+    renderCityList();
+    renderCityResults();
+    if (myCityBallots.length) showCityBallots(myCityBallots);
+  }
   updateSelInfo();
   renderLangSwitch();
   renderTabs();
@@ -702,6 +789,7 @@ async function loadResults() {
     const res = await fetch(`/api/results?view=${view}`);
     results = await res.json();
     renderResults();
+    if (cityState) loadCityResults();
   } catch (e) { /* results load failure is non-fatal; list still works */ }
 }
 function renderResults() {
@@ -736,18 +824,20 @@ function selectState(code) {
     return;
   }
   if (target === 'safe') {
-    if (safeState === code) { updateSelInfo(); paintMap(); return; }
+    if (safeState === code) { updateSelInfo(); paintMap(); openCityView(code); return; }
     safeState = code;
     msg($('voteMsg'), '');
     if (!dangerBallot) activePick = 'danger'; // simultaneous flow: pick safe, then danger
   } else {
-    if (dangerState === code) { updateSelInfo(); paintMap(); return; }
+    if (dangerState === code) { updateSelInfo(); paintMap(); openCityView(code); return; }
     dangerState = code;
     msg($('voteMsg'), '');
     if (!safeBallot) activePick = 'safe';
   }
   updateSelInfo();
   paintMap();
+  // Clicking a state also opens its city view (city votes are separate).
+  openCityView(code);
 }
 $('btnSafe').onclick = () => setActivePick('safe');
 $('btnDanger').onclick = () => setActivePick('danger');
@@ -766,6 +856,8 @@ function renderVotePlatforms() {
       resetPicks();
       renderAuthArea();
       checkMyBallot();
+      checkMyCityBallot();
+      updateCityAuthNote();
     };
     row.appendChild(b);
   }
@@ -864,6 +956,8 @@ async function loginWithFacebook() {
     msg(m, t('fbVerified', { name: fbName }), 'ok');
     renderAuthArea();
     checkMyBallot();
+    checkMyCityBallot();
+    updateCityAuthNote();
   } catch (e) {
     msg(m, translateServerMsg(e.message) || t('fbFailed'), 'err');
   } finally {
@@ -925,6 +1019,8 @@ async function onGoogleCredential(resp) {
     googleName = data.name;
     renderAuthArea();
     checkMyBallot();
+    checkMyCityBallot();
+    updateCityAuthNote();
   } catch (e) {
     googleToken = null;
     googleName = null;
@@ -1024,6 +1120,314 @@ $('btnVote').onclick = async () => {
   }
 };
 
+// ---------- city voting ----------
+// City votes live in a separate card (#cityView) and a separate table
+// (city_votes). Clicking a state (map or list) opens its city view; the
+// state pick itself is still filled by selectState, so state voting is
+// unaffected. City names are English only and must come from cities.json.
+let cityState = null;
+let citySafe = null;
+let cityDanger = null;
+let cityActivePick = 'safe';
+let cityResults = null;
+let myCityBallots = [];
+let citySafeBallot = null;
+let cityDangerBallot = null;
+let cityData = null;
+let cityDataPromise = null;
+
+function loadCityData() {
+  if (cityData) return Promise.resolve(cityData);
+  if (!cityDataPromise) {
+    cityDataPromise = fetch('cities.json').then((r) => {
+      if (!r.ok) throw new Error('cities.json');
+      return r.json();
+    }).then((d) => { cityData = d; return d; });
+  }
+  return cityDataPromise;
+}
+function cityDisplayName(code) {
+  const s = STATE_MAP[code];
+  if (!s) return code;
+  return lang === 'zh' ? s.zh : lang === 'es' ? s.es : s.name;
+}
+function updateCityAuthNote() {
+  const el = $('cityAuthNote');
+  if (!el) return;
+  const label = PLATFORM_LABEL[votePlatform] || votePlatform;
+  let name = null;
+  if (votePlatform === 'youtube' && googleToken) name = googleName;
+  else if (votePlatform === 'facebook' && fbToken) name = fbName;
+  else if (votePlatform === 'tiktok' && tiktokSessionId) name = tiktokName;
+  el.textContent = name
+    ? t('cityAuthLoggedIn', { platform: label, name })
+    : t('cityAuthNote', { platform: label });
+}
+function openCityView(code) {
+  const firstOpen = cityState !== code;
+  cityState = code;
+  citySafe = null; cityDanger = null; cityActivePick = 'safe';
+  myCityBallots = []; citySafeBallot = null; cityDangerBallot = null;
+  $('cityView').style.display = '';
+  $('cityTitle').textContent = t('cityTitle', { state: cityDisplayName(code) });
+  $('cityTopTitle').textContent = t('cityTopTitle');
+  $('citySearchTitle').textContent = t('citySearchTitle');
+  $('citySearch').placeholder = t('citySearchPlaceholder');
+  $('citySearch').value = '';
+  $('citySearchHint').textContent = t('citySearchHint');
+  $('citySearchResults').innerHTML = '';
+  $('cityNote').textContent = t('cityNote');
+  $('cityLockedTitle').textContent = t('cityLockedTitle');
+  $('cityLeaderboardTitle').textContent = t('cityLeaderboard');
+  $('cityRankSafeTitle').textContent = t('rankSafe');
+  $('cityRankDangerTitle').textContent = t('rankDanger');
+  $('cityBallotCard').style.display = 'none';
+  $('cityVoteMsg').textContent = '';
+  updateCityAuthNote();
+  updateCitySelInfo();
+  loadCityData().then(() => { renderCityList(); renderCitySearch(''); }).catch(() => {
+    $('citySearchHint').textContent = t('networkError');
+  });
+  loadCityResults();
+  checkMyCityBallot();
+  if (firstOpen) $('cityView').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function closeCityView() {
+  cityState = null;
+  $('cityView').style.display = 'none';
+  const mapEl = $('map');
+  if (mapEl) mapEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function renderCityList() {
+  const listEl = $('cityList');
+  listEl.innerHTML = '';
+  if (!cityData || !cityState) return;
+  const top = (cityData.top10 && cityData.top10[cityState]) || [];
+  for (const name of top) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.dataset.city = name;
+    b.onclick = () => selectCity(name);
+    listEl.appendChild(b);
+  }
+  paintCityList();
+}
+function renderCitySearch(q) {
+  const box = $('citySearchResults');
+  box.innerHTML = '';
+  if (!cityData || !cityState) return;
+  const query = (q || '').trim().toLowerCase();
+  if (!query) return;
+  const all = (cityData.all && cityData.all[cityState]) || [];
+  const matches = all.filter((n) => n.toLowerCase().includes(query)).slice(0, 12);
+  if (!matches.length) {
+    box.innerHTML = `<span class="note">${t('cityNoMatch')}</span>`;
+    return;
+  }
+  for (const name of matches) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.dataset.city = name;
+    b.onclick = () => selectCity(name);
+    box.appendChild(b);
+  }
+  paintCityList();
+}
+function paintCityList() {
+  for (const b of document.querySelectorAll('#cityList button, #citySearchResults button')) {
+    const name = b.dataset.city;
+    b.classList.toggle('selected', name === citySafe || name === cityDanger);
+    b.classList.toggle('safe-pick', name === citySafe);
+    b.classList.toggle('danger-pick', name === cityDanger);
+  }
+}
+function setCityActivePick(pick) {
+  if (pick === 'safe' && citySafeBallot) pick = 'danger';
+  if (pick === 'danger' && cityDangerBallot) pick = 'safe';
+  if (pick === 'safe' && citySafeBallot) return;
+  if (pick === 'danger' && cityDangerBallot) return;
+  cityActivePick = pick;
+  updateCitySelInfo();
+}
+function newCityPicks() {
+  const out = [];
+  if (citySafe && !citySafeBallot) out.push({ city: citySafe, choice: 'safe' });
+  if (cityDanger && !cityDangerBallot) out.push({ city: cityDanger, choice: 'danger' });
+  return out;
+}
+function updateCitySelInfo() {
+  const btn = $('cityBtnVote');
+  if (!btn) return;
+  const chip = (kind, name, locked) => {
+    const label = kind === 'safe' ? t('choiceSafe') : t('choiceDanger');
+    if (!name) return `<span class="pick-chip empty">${label}：${t('notPicked')}</span>`;
+    return `<span class="pick-chip ${kind}">${label}：${name}${locked ? ' · ' + t('lockedMark') : ''}</span>`;
+  };
+  const picking = (citySafeBallot && cityDangerBallot) ? ''
+    : `<br><span style="font-size:13px;color:#555">${cityActivePick === 'safe' ? t('nowPickingSafe') : t('nowPickingDanger')}。${t('changeHint')}</span>`;
+  $('citySelInfo').innerHTML = chip('safe', citySafe, !!citySafeBallot) + chip('danger', cityDanger, !!cityDangerBallot) + picking;
+  if (!citySafe && !cityDanger) btn.textContent = t('confirmVote');
+  else if (citySafe && cityDanger) btn.textContent = newCityPicks().length === 2 ? t('confirmBoth') : t('confirmOne');
+  else btn.textContent = t('confirmOne');
+  $('cityBtnSafe').textContent = citySafe ? `${t('safest')} · ${citySafe}` : t('safest');
+  $('cityBtnDanger').textContent = cityDanger ? `${t('mostDangerous')} · ${cityDanger}` : t('mostDangerous');
+  $('cityBtnSafe').classList.toggle('on', cityActivePick === 'safe');
+  $('cityBtnDanger').classList.toggle('on', cityActivePick === 'danger');
+  $('cityBtnSafe').disabled = !!citySafeBallot;
+  $('cityBtnDanger').disabled = !!cityDangerBallot;
+}
+function selectCity(name) {
+  let target = cityActivePick;
+  if (target === 'safe' && citySafeBallot) target = 'danger';
+  if (target === 'danger' && cityDangerBallot) target = 'safe';
+  if (target === 'safe' && citySafeBallot) return;
+  if (target === 'danger' && cityDangerBallot) return;
+  if (target === 'safe' && cityDanger === name) {
+    msg($('cityVoteMsg'), t('sameCity'), 'err');
+    return;
+  }
+  if (target === 'danger' && citySafe === name) {
+    msg($('cityVoteMsg'), t('sameCity'), 'err');
+    return;
+  }
+  if (target === 'safe') {
+    if (citySafe === name) { updateCitySelInfo(); paintCityList(); return; }
+    citySafe = name;
+    msg($('cityVoteMsg'), '');
+    if (!cityDangerBallot) cityActivePick = 'danger';
+  } else {
+    if (cityDanger === name) { updateCitySelInfo(); paintCityList(); return; }
+    cityDanger = name;
+    msg($('cityVoteMsg'), '');
+    if (!citySafeBallot) cityActivePick = 'safe';
+  }
+  updateCitySelInfo();
+  paintCityList();
+}
+async function loadCityResults() {
+  if (!cityState) return;
+  try {
+    const res = await fetch(`/api/city-results?state=${cityState}&view=${view}`);
+    cityResults = await res.json();
+    renderCityResults();
+  } catch (e) { /* non-fatal; list still works */ }
+}
+function renderCityResults() {
+  if (!cityResults || !cityState) return;
+  const tot = cityResults.totals || {};
+  $('cityTotals').textContent = t('cityTotals', { all: tot.all || 0, t: tot.tiktok || 0, y: tot.youtube || 0 });
+  const withVotes = (cityResults.cities || []).filter((c) => c.safe + c.danger > 0);
+  const safeRank = [...withVotes].sort((a, b) => (b.safe - b.danger) / (b.safe + b.danger) - (a.safe - a.danger) / (a.safe + a.danger)).slice(0, 5);
+  const dangerRank = [...withVotes].sort((a, b) => (b.danger - b.safe) / (b.danger + b.safe) - (a.danger - a.safe) / (a.danger + a.safe)).slice(0, 5);
+  const item = (c, kind) => kind === 'safe'
+    ? `${c.city}：${t('choiceSafe')} ${c.safe} / ${t('choiceDanger')} ${c.danger}`
+    : `${c.city}：${t('choiceDanger')} ${c.danger} / ${t('choiceSafe')} ${c.safe}`;
+  $('cityRankSafe').innerHTML = safeRank.map((c) => `<li>${item(c, 'safe')}</li>`).join('') || `<li>${t('noVotes')}</li>`;
+  $('cityRankDanger').innerHTML = dangerRank.map((c) => `<li>${item(c, 'danger')}</li>`).join('') || `<li>${t('noVotes')}</li>`;
+}
+async function checkMyCityBallot() {
+  if (!cityState) return;
+  try {
+    let url;
+    if (votePlatform === 'facebook') {
+      if (!fbToken) { resetCityPicks(); return; }
+      url = `/api/my-city-ballot?platform=facebook&state=${cityState}&accessToken=${encodeURIComponent(fbToken)}`;
+    } else if (votePlatform === 'youtube') {
+      if (!googleToken) { resetCityPicks(); return; }
+      url = `/api/my-city-ballot?platform=youtube&state=${cityState}&idToken=${encodeURIComponent(googleToken)}`;
+    } else if (votePlatform === 'tiktok' && tiktokSessionId) {
+      url = `/api/my-city-ballot?platform=tiktok&state=${cityState}&sessionId=${encodeURIComponent(tiktokSessionId)}`;
+    } else {
+      const name = (localStorage.getItem('acct:' + votePlatform) || '').trim();
+      if (!name) { resetCityPicks(); return; }
+      url = `/api/my-city-ballot?platform=${votePlatform}&state=${cityState}&accountName=${encodeURIComponent(name)}`;
+    }
+    const res = await fetch(url);
+    const data = await res.json();
+    const ballots = data.ballots || (data.ballot ? [data.ballot] : []);
+    if (ballots.length) showCityBallots(ballots);
+    else { $('cityBallotCard').style.display = 'none'; }
+  } catch (e) { /* ignore */ }
+}
+function resetCityPicks() {
+  citySafe = null; cityDanger = null; cityActivePick = 'safe';
+  myCityBallots = []; citySafeBallot = null; cityDangerBallot = null;
+  if ($('cityBallotCard')) $('cityBallotCard').style.display = 'none';
+  updateCitySelInfo();
+  paintCityList();
+}
+function showCityBallots(ballots) {
+  myCityBallots = ballots || [];
+  citySafeBallot = myCityBallots.find((b) => b.choice === 'safe') || null;
+  cityDangerBallot = myCityBallots.find((b) => b.choice === 'danger') || null;
+  if (citySafeBallot) citySafe = citySafeBallot.city;
+  if (cityDangerBallot) cityDanger = cityDangerBallot.city;
+  cityActivePick = citySafeBallot ? 'danger' : 'safe';
+  if (cityDangerBallot && !citySafeBallot) cityActivePick = 'safe';
+  $('cityBallotText').textContent = myCityBallots.map((b) =>
+    `${PLATFORM_LABEL[b.platform] || b.platform} · ${b.displayName || ''} · ${b.city} · ${b.choice === 'safe' ? t('choiceSafe') : t('choiceDanger')} · ${b.createdAt || ''}`).join('； ');
+  $('cityVerifiedBadge').style.display = myCityBallots.some((b) => b.verified) ? '' : 'none';
+  $('cityBallotCard').style.display = '';
+  updateCitySelInfo();
+  paintCityList();
+}
+$('cityBack').onclick = () => closeCityView();
+$('cityBtnSafe').onclick = () => setCityActivePick('safe');
+$('cityBtnDanger').onclick = () => setCityActivePick('danger');
+$('citySearch').addEventListener('input', (e) => renderCitySearch(e.target.value));
+$('citySearch').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const first = document.querySelector('#citySearchResults button');
+  if (first) first.click();
+});
+$('cityBtnVote').onclick = async () => {
+  const m = $('cityVoteMsg');
+  const votes = newCityPicks();
+  if (!votes.length) { msg(m, t('pickCity'), 'err'); return; }
+  if (citySafe && cityDanger && citySafe === cityDanger) { msg(m, t('sameCity'), 'err'); return; }
+  const body = { platform: votePlatform, state: cityState, votes };
+  if (votePlatform === 'facebook') {
+    if (!fbToken) { msg(m, t('loginFbFirst'), 'err'); return; }
+    body.accessToken = fbToken;
+  } else if (votePlatform === 'youtube') {
+    if (!googleToken) { msg(m, t('loginGoogleFirst'), 'err'); return; }
+    body.idToken = googleToken;
+  } else if (votePlatform === 'tiktok' && tiktokSessionId) {
+    body.sessionId = tiktokSessionId;
+  } else if (votePlatform === 'tiktok' && tiktokReady) {
+    msg(m, t('loginTiktokFirst'), 'err'); return;
+  } else {
+    const input = $('accountInput');
+    const name = ((input && input.value) || localStorage.getItem('acct:' + votePlatform) || '').trim();
+    if (!name) { msg(m, t('enterAccount'), 'err'); return; }
+    body.accountName = name;
+    localStorage.setItem('acct:' + votePlatform, name);
+  }
+  $('cityBtnVote').disabled = true;
+  msg(m, t('submitting'));
+  try {
+    const res = await fetch('/api/city-vote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) {
+      if (data.ballots) showCityBallots(data.ballots);
+      else if (data.ballot) showCityBallots([data.ballot]);
+      const errMsg = data.error === 'same_city' ? t('sameCity')
+        : data.error === 'already_voted' ? t('alreadyVoted')
+        : data.error === '城市无效' ? t('cityNoMatch')
+        : translateServerMsg(data.message || data.error);
+      msg(m, errMsg || t('voteFailed'), 'err');
+      return;
+    }
+    showCityBallots(data.ballots || (data.ballot ? [data.ballot] : []));
+    msg(m, t('voteOk'), 'ok');
+    loadCityResults();
+  } catch (e) {
+    msg(m, t('networkError'), 'err');
+  } finally {
+    $('cityBtnVote').disabled = false;
+  }
+};
+
 // ---------- init ----------
 (async function init() {
   applyLang();
@@ -1062,6 +1466,8 @@ $('btnVote').onclick = async () => {
   loadResults();
   loadMap();
   checkMyBallot();
+  checkMyCityBallot();
+  updateCityAuthNote();
   if (tiktokReturnMsg) msg($('voteMsg'), tiktokReturnMsg, 'err');
 })();
 </script>

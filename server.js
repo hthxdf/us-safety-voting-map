@@ -27,6 +27,14 @@
 // (non-sensitive) scopes, the OAuth app can be published for everyone
 // without verification review.
 
+// City voting (added 2026-12-11): inside a state, one platform account can
+// cast TWO city ballots — one 'safe' city and one 'danger' city — with the
+// same paired/locked rules as state voting, keyed by
+// UNIQUE(platform, account_key, state_code, choice). City votes are stored
+// separately and never change state totals or the state map. City names are
+// validated against public/cities.json (US Census Bureau places; English
+// only), so a vote can only name a real place in that state.
+
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -72,11 +80,33 @@ const STATES = [
 
 const STATE_BY_CODE = Object.fromEntries(STATES.map((s) => [s.code, s]));
 
+// City dataset (public/cities.json): { top10: {CA: [...]}, all: {CA: [...]}, ... }
+// Loaded once at startup; if it is missing the server still starts, but
+// city votes are rejected until the file is present.
+let CITY_DATA = { top10: {}, all: {} };
+try {
+  CITY_DATA = JSON.parse(fs.readFileSync(path.join(__dirname, 'public', 'cities.json'), 'utf8'));
+} catch (e) {
+  console.error('cities.json not loaded:', e.message);
+}
+const CITY_SET = {}; // state_code -> Map(lowercase name -> canonical name)
+for (const [code, names] of Object.entries(CITY_DATA.all || {})) {
+  const m = new Map();
+  for (const n of names || []) m.set(String(n).toLowerCase(), n);
+  CITY_SET[code] = m;
+}
+function canonicalCity(stateCode, city) {
+  const m = CITY_SET[stateCode];
+  if (!m) return null;
+  return m.get(String(city || '').trim().toLowerCase()) || null;
+}
+
 // ---------------------------------------------------------------- DB layer
 let dbKind = DATABASE_URL ? 'postgres' : 'sqlite';
 let pgPool = null;
 let sqlite = null;   // { exec, prepare } adapter, or null
 let jsonStore = null; // { rows, save } fallback, or null
+let cityJsonStore = null; // city-votes fallback store (JSON-file mode only)
 
 // Open a local SQLite file with whichever engine is available.
 // Returns { exec(sql), prepare(sql) -> {get,all,run} } or null.
@@ -152,6 +182,22 @@ async function dbInit() {
     await pgPool.query(`
       CREATE INDEX IF NOT EXISTS votes_results_idx ON votes (state_code, choice);
       CREATE INDEX IF NOT EXISTS votes_platform_results_idx ON votes (platform, state_code, choice);`);
+    // City votes: same paired/locked shape, scoped per state.
+    await pgPool.query(`
+      CREATE TABLE IF NOT EXISTS city_votes (
+        id SERIAL PRIMARY KEY,
+        platform TEXT NOT NULL,
+        account_key TEXT NOT NULL,
+        state_code TEXT NOT NULL,
+        city TEXT NOT NULL,
+        choice TEXT NOT NULL CHECK (choice IN ('safe','danger')),
+        verified BOOLEAN NOT NULL DEFAULT FALSE,
+        display_name TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (platform, account_key, state_code, choice)
+      );
+      CREATE INDEX IF NOT EXISTS city_votes_results_idx ON city_votes (state_code, city, choice);
+      CREATE INDEX IF NOT EXISTS city_votes_platform_results_idx ON city_votes (platform, state_code, city, choice);`);
     return;
   }
   const dataDir = path.join(__dirname, 'data');
@@ -196,9 +242,25 @@ async function dbInit() {
     sqlite.exec(`
       CREATE INDEX IF NOT EXISTS votes_results_idx ON votes (state_code, choice);
       CREATE INDEX IF NOT EXISTS votes_platform_results_idx ON votes (platform, state_code, choice);`);
+    sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS city_votes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        platform TEXT NOT NULL,
+        account_key TEXT NOT NULL,
+        state_code TEXT NOT NULL,
+        city TEXT NOT NULL,
+        choice TEXT NOT NULL CHECK (choice IN ('safe','danger')),
+        verified INTEGER NOT NULL DEFAULT 0,
+        display_name TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE (platform, account_key, state_code, choice)
+      );
+      CREATE INDEX IF NOT EXISTS city_votes_results_idx ON city_votes (state_code, city, choice);
+      CREATE INDEX IF NOT EXISTS city_votes_platform_results_idx ON city_votes (platform, state_code, city, choice);`);
   } else {
     dbKind = 'json-file';
     jsonStore = openJsonStore(path.join(dataDir, 'votes.json'));
+    cityJsonStore = openJsonStore(path.join(dataDir, 'city-votes.json'));
   }
 }
 
@@ -296,6 +358,150 @@ async function dbInsertVotes(list) {
   return { inserted, already, sameState };
 }
 
+// ------------------------------------------------------- city votes (DB)
+function rowToCityBallot(r) {
+  if (!r) return null;
+  return {
+    platform: r.platform,
+    accountKey: r.account_key,
+    stateCode: r.state_code,
+    city: r.city,
+    choice: r.choice,
+    verified: !!r.verified,
+    displayName: r.display_name || null,
+    createdAt: r.created_at,
+  };
+}
+
+async function dbGetCityBallots(platform, accountKey, stateCode) {
+  if (dbKind === 'postgres') {
+    const { rows } = await pgPool.query(
+      'SELECT * FROM city_votes WHERE platform = $1 AND account_key = $2 AND state_code = $3 ORDER BY choice',
+      [platform, accountKey, stateCode]);
+    return rows.map(rowToCityBallot);
+  }
+  if (cityJsonStore) {
+    return cityJsonStore.rows
+      .filter((r) => r.platform === platform && r.account_key === accountKey && r.state_code === stateCode)
+      .map(rowToCityBallot);
+  }
+  const rows = sqlite.prepare(
+    'SELECT * FROM city_votes WHERE platform = ? AND account_key = ? AND state_code = ? ORDER BY choice')
+    .all(platform, accountKey, stateCode);
+  return rows.map(rowToCityBallot);
+}
+
+async function dbInsertCityVote(v) {
+  // Mirrors dbInsertVote, scoped per state: {ballot}, {alreadyVoted},
+  // or {sameCity} when the same city was already voted in the other category.
+  const existing = await dbGetCityBallots(v.platform, v.accountKey, v.stateCode);
+  const sameChoice = existing.find((b) => b.choice === v.choice);
+  if (sameChoice) return { alreadyVoted: true, ballot: sameChoice };
+  const oppositeSameCity = existing.find((b) => b.choice !== v.choice && b.city === v.city);
+  if (oppositeSameCity) return { sameCity: true, ballot: oppositeSameCity };
+  if (dbKind === 'postgres') {
+    try {
+      const { rows } = await pgPool.query(
+        `INSERT INTO city_votes (platform, account_key, state_code, city, choice, verified, display_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [v.platform, v.accountKey, v.stateCode, v.city, v.choice, v.verified, v.displayName || null]);
+      return { ballot: rowToCityBallot(rows[0]) };
+    } catch (e) {
+      if (e.code === '23505') {
+        const b = (await dbGetCityBallots(v.platform, v.accountKey, v.stateCode)).find((x) => x.choice === v.choice);
+        return { alreadyVoted: true, ballot: b || null };
+      }
+      throw e;
+    }
+  }
+  if (cityJsonStore) {
+    const row = {
+      id: cityJsonStore.rows.length + 1,
+      platform: v.platform, account_key: v.accountKey, state_code: v.stateCode,
+      city: v.city, choice: v.choice, verified: v.verified ? 1 : 0,
+      display_name: v.displayName || null, created_at: new Date().toISOString(),
+    };
+    cityJsonStore.rows.push(row);
+    cityJsonStore.save();
+    return { ballot: rowToCityBallot(row) };
+  }
+  try {
+    const info = sqlite.prepare(
+      `INSERT INTO city_votes (platform, account_key, state_code, city, choice, verified, display_name)
+       VALUES (?,?,?,?,?,?,?)`).run(
+      v.platform, v.accountKey, v.stateCode, v.city, v.choice, v.verified ? 1 : 0, v.displayName || null);
+    const row = sqlite.prepare('SELECT * FROM city_votes WHERE id = ?').get(info.lastInsertRowid);
+    return { ballot: rowToCityBallot(row) };
+  } catch (e) {
+    if (String(e.code) === 'SQLITE_CONSTRAINT_UNIQUE' || /UNIQUE constraint failed/.test(String(e.message))) {
+      const b = (await dbGetCityBallots(v.platform, v.accountKey, v.stateCode)).find((x) => x.choice === v.choice);
+      return { alreadyVoted: true, ballot: b || null };
+    }
+    throw e;
+  }
+}
+
+async function dbInsertCityVotes(list) {
+  const inserted = [], already = [], sameCity = [];
+  for (const v of list) {
+    const r = await dbInsertCityVote(v);
+    if (r.ballot && !r.alreadyVoted && !r.sameCity) inserted.push(r.ballot);
+    else if (r.alreadyVoted) already.push(r.ballot);
+    else if (r.sameCity) sameCity.push(r.ballot);
+  }
+  return { inserted, already, sameCity };
+}
+
+async function dbCityResults(stateCode, view) {
+  // Per-city tallies for one state. view 'all' counts PUBLIC_PLATFORMS only,
+  // mirroring dbResults; a single-platform view counts that platform.
+  let tallyRows, totals;
+  if (dbKind === 'postgres') {
+    let params, where;
+    if (view === 'all') {
+      params = [stateCode, PUBLIC_PLATFORMS];
+      where = ' WHERE state_code = $1 AND platform = ANY($2)';
+    } else {
+      params = [stateCode, view];
+      where = ' WHERE state_code = $1 AND platform = $2';
+    }
+    const r = await pgPool.query(
+      `SELECT city, choice, COUNT(*)::int AS n FROM city_votes${where} GROUP BY city, choice`, params);
+    tallyRows = r.rows;
+    const t = await pgPool.query(
+      'SELECT platform, COUNT(*)::int AS n FROM city_votes WHERE state_code = $1 GROUP BY platform', [stateCode]);
+    totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
+    for (const row of t.rows) totals[row.platform] = row.n;
+  } else {
+    const allRows = cityJsonStore
+      ? cityJsonStore.rows
+      : sqlite.prepare('SELECT * FROM city_votes').all();
+    const inState = allRows.filter((r) => r.state_code === stateCode);
+    const inView = view === 'all'
+      ? inState.filter((r) => PUBLIC_PLATFORMS.includes(r.platform))
+      : inState.filter((r) => r.platform === view);
+    const tally = {};
+    for (const r of inView) {
+      const k = `${r.city}|${r.choice}`;
+      tally[k] = (tally[k] || 0) + 1;
+    }
+    tallyRows = Object.entries(tally).map(([k, n]) => {
+      const [city, choice] = k.split('|');
+      return { city, choice, n };
+    });
+    totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
+    for (const r of inState) totals[r.platform] = (totals[r.platform] || 0) + 1;
+  }
+  const cities = {};
+  for (const r of tallyRows) {
+    if (!cities[r.city]) cities[r.city] = { city: r.city, safe: 0, danger: 0 };
+    if (r.choice === 'safe') cities[r.city].safe = Number(r.n);
+    else if (r.choice === 'danger') cities[r.city].danger = Number(r.n);
+  }
+  totals.all = PUBLIC_PLATFORMS.reduce((a, p) => a + (totals[p] || 0), 0);
+  return { state: stateCode, view, cities: Object.values(cities), totals };
+}
+
 async function dbResults(view) {
   // view = 'all' or one platform. Returns per-state tallies + per-platform totals.
   let tallyRows; // [{state_code, choice, n}]
@@ -360,7 +566,40 @@ async function cachedResults(view) {
   resultsCache.set(view, { at: Date.now(), data });
   return data;
 }
-function clearResultsCache() { resultsCache.clear(); }
+function clearResultsCache() { resultsCache.clear(); cityResultsCache.clear(); }
+
+// City results cache, keyed by state+view, same 30s TTL as state results.
+const cityResultsCache = new Map(); // `state:view` -> { at, data }
+async function cachedCityResults(stateCode, view) {
+  const key = `${stateCode}:${view}`;
+  const hit = cityResultsCache.get(key);
+  if (hit && Date.now() - hit.at < RESULTS_TTL_MS) return hit.data;
+  const data = await dbCityResults(stateCode, view);
+  cityResultsCache.set(key, { at: Date.now(), data });
+  return data;
+}
+
+// Resolve a voter identity from a request body / query, exactly like
+// /api/vote does (Facebook token, Google ID token, TikTok session, or a
+// typed account name for platforms without a login). Shared by the city
+// endpoints so city voting uses the same auth as state voting.
+async function resolveAccount(platform, src) {
+  if (platform === 'facebook') {
+    const me = await verifyFacebookToken(src.accessToken);
+    return { accountKey: `fb:${me.id}`, displayName: me.name, verified: true };
+  }
+  if (platform === 'youtube') {
+    const me = await verifyGoogleToken(src.idToken);
+    return { accountKey: `google:${me.id}`, displayName: me.name, verified: true };
+  }
+  if (platform === 'tiktok' && (src.sessionId || src.tiktokSessionId)) {
+    const s = verifyTikTokSession(src.sessionId || src.tiktokSessionId);
+    return { accountKey: `tiktok:${s.openId}`, displayName: s.displayName, verified: true };
+  }
+  const name = normalizeAccountName(src.accountName || src.account);
+  if (!name) throw Object.assign(new Error('请填写账号名'), { status: 400 });
+  return { accountKey: name, displayName: String(src.accountName || src.account).trim(), verified: false };
+}
 
 // ------------------------------------------------------- Facebook verify
 async function verifyFacebookToken(accessToken) {
@@ -660,6 +899,87 @@ app.get('/api/my-ballot', async (req, res) => {
       accountKey = name;
     }
     const ballots = await dbGetBallots(platform, accountKey);
+    res.json({ ballots, ballot: ballots[0] || null });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || '查询失败' });
+  }
+});
+
+// ------------------------------------------------------- city voting APIs
+app.get('/api/city-results', async (req, res) => {
+  const stateCode = String(req.query.state || req.query.stateCode || '').toUpperCase();
+  const view = String(req.query.view || 'all').toLowerCase();
+  if (!STATE_BY_CODE[stateCode]) return res.status(400).json({ error: '州无效' });
+  if (view !== 'all' && !PLATFORMS.includes(view)) return res.status(400).json({ error: 'view 无效' });
+  res.set('Cache-Control', 'public, max-age=30');
+  res.json(await cachedCityResults(stateCode, view));
+});
+
+app.post('/api/city-vote', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const platform = String(b.platform || '').toLowerCase();
+    if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
+    const stateCode = String(b.state || b.stateCode || '').toUpperCase();
+    if (!STATE_BY_CODE[stateCode]) return res.status(400).json({ error: '州无效' });
+    // Accept: { votes: [{ city, choice }, ...] } or { safeCity, dangerCity }
+    // or a single { city, choice }.
+    let requested = [];
+    if (Array.isArray(b.votes) && b.votes.length) {
+      requested = b.votes.map((x) => ({
+        city: String(x.city || '').trim(),
+        choice: String(x.choice || '').toLowerCase(),
+      }));
+    } else if (b.safeCity || b.dangerCity) {
+      if (b.safeCity) requested.push({ city: String(b.safeCity).trim(), choice: 'safe' });
+      if (b.dangerCity) requested.push({ city: String(b.dangerCity).trim(), choice: 'danger' });
+    } else {
+      requested = [{ city: String(b.city || '').trim(), choice: String(b.choice || '').toLowerCase() }];
+    }
+    // Canonicalise each city against the dataset for this state: a vote
+    // can only name a real place in the state, spelled exactly as listed.
+    for (const r of requested) {
+      if (r.choice !== 'safe' && r.choice !== 'danger') return res.status(400).json({ error: '请选择 最安全 或 最危险' });
+      const canon = canonicalCity(stateCode, r.city);
+      if (!canon) return res.status(400).json({ error: '城市无效', message: `城市不在${STATE_BY_CODE[stateCode].name}的名单里，请从列表或搜索结果里选` });
+      r.city = canon;
+    }
+    if (new Set(requested.map((r) => r.choice)).size !== requested.length) {
+      return res.status(400).json({ error: '同一类票一次只能投一个城市' });
+    }
+    const safeReq = requested.find((r) => r.choice === 'safe');
+    const dangerReq = requested.find((r) => r.choice === 'danger');
+    if (safeReq && dangerReq && safeReq.city === dangerReq.city) {
+      return res.status(400).json({ error: 'same_city', message: '同一个城市不能同时是最安全又是最危险，请换一个城市' });
+    }
+    const me = await resolveAccount(platform, b);
+    const result = await dbInsertCityVotes(requested.map((r) => ({
+      platform, accountKey: me.accountKey, stateCode, city: r.city,
+      choice: r.choice, verified: me.verified, displayName: me.displayName,
+    })));
+    const ballots = await dbGetCityBallots(platform, me.accountKey, stateCode);
+    if (result.sameCity.length && !result.inserted.length) {
+      return res.status(400).json({ error: 'same_city', message: '同一个城市不能同时是最安全又是最危险，请换一个城市', ballots, ballot: result.sameCity[0] });
+    }
+    if (!result.inserted.length && result.already.length) {
+      return res.status(409).json({ error: 'already_voted', message: '该账号这一类已经投过，不能更改', ballots, ballot: result.already[0] });
+    }
+    res.set('Cache-Control', 'public, max-age=30');
+    clearResultsCache();
+    res.json({ ok: true, ballots, ballot: result.inserted[0] || result.already[0] || null, inserted: result.inserted, alreadyVoted: result.already });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message || '投票失败' });
+  }
+});
+
+app.get('/api/my-city-ballot', async (req, res) => {
+  try {
+    const platform = String(req.query.platform || '').toLowerCase();
+    if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
+    const stateCode = String(req.query.state || req.query.stateCode || '').toUpperCase();
+    if (!STATE_BY_CODE[stateCode]) return res.status(400).json({ error: '州无效' });
+    const me = await resolveAccount(platform, req.query);
+    const ballots = await dbGetCityBallots(platform, me.accountKey, stateCode);
     res.json({ ballots, ballot: ballots[0] || null });
   } catch (e) {
     res.status(e.status || 500).json({ error: e.message || '查询失败' });

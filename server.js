@@ -41,6 +41,13 @@ const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET || '';
 const DATABASE_URL = process.env.DATABASE_URL || '';
 
 const PLATFORMS = ['tiktok', 'x', 'facebook', 'youtube'];
+const PUBLIC_PLATFORMS = ['tiktok', 'youtube'];
+// Platforms open to public voting in the UI. X and Facebook are hidden
+// (Facebook public login needs registered-company verification; X login is
+// pay-per-verification), but their backend routes and stored votes are kept
+// for internal testing, so they can be re-enabled without rewriting code.
+// The combined ('all') results below count only these public platforms,
+// so hidden test votes do not colour the public map or totals.
 
 // 50 states + DC. Code is the stable key; names shown in the UI.
 const STATES = [
@@ -294,8 +301,14 @@ async function dbResults(view) {
   let tallyRows; // [{state_code, choice, n}]
   let totals;
   if (dbKind === 'postgres') {
-    const params = view === 'all' ? [] : [view];
-    const where = view === 'all' ? '' : ' WHERE platform = $1';
+    let params, where;
+    if (view === 'all') {
+      params = [PUBLIC_PLATFORMS];
+      where = ' WHERE platform = ANY($1)';
+    } else {
+      params = [view];
+      where = ' WHERE platform = $1';
+    }
     const r = await pgPool.query(
       `SELECT state_code, choice, COUNT(*)::int AS n FROM votes${where} GROUP BY state_code, choice`, params);
     tallyRows = r.rows;
@@ -306,7 +319,9 @@ async function dbResults(view) {
     const allRows = jsonStore
       ? jsonStore.rows
       : sqlite.prepare('SELECT * FROM votes').all();
-    const inView = view === 'all' ? allRows : allRows.filter((r) => r.platform === view);
+    const inView = view === 'all'
+      ? allRows.filter((r) => PUBLIC_PLATFORMS.includes(r.platform))
+      : allRows.filter((r) => r.platform === view);
     const tally = {};
     for (const r of inView) {
       const k = `${r.state_code}|${r.choice}`;
@@ -326,7 +341,7 @@ async function dbResults(view) {
     if (r.choice === 'safe') states[r.state_code].safe = Number(r.n);
     else if (r.choice === 'danger') states[r.state_code].danger = Number(r.n);
   }
-  totals.all = PLATFORMS.reduce((a, p) => a + totals[p], 0);
+  totals.all = PUBLIC_PLATFORMS.reduce((a, p) => a + (totals[p] || 0), 0);
   return { view, states: Object.values(states), totals };
 }
 

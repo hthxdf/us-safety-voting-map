@@ -724,7 +724,58 @@ async function exchangeTikTokCode(req, code) {
 
 // ------------------------------------------------------------------ app
 const app = express();
+// Railway terminates TLS and forwards the real client IP in
+// X-Forwarded-For; trust the first proxy hop so req.ip is the voter, not
+// the Railway proxy. Without this, every visitor would share one bucket
+// and the limiters below would block everyone at once.
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '64kb' }));
+
+// ------------------------------------------------------- rate limiting
+// In-memory per-IP sliding-window limiters, no new dependency. This is
+// the anti-script layer: one account can only cast one ballot per
+// category anyway (DB unique constraint), but without a limit a script
+// could fire unlimited attempts from one IP with many real accounts.
+// Limits are per IP per rolling hour, deliberately generous for real
+// users (a household behind one NAT can still vote), and tight enough
+// to make scripted bulk voting slow:
+//   state votes: 10/hr  (a person needs at most 2, plus retries)
+//   city votes:  60/hr  (cities are per-state, so a keen voter may cast
+//                        many pairs; 60 still caps a script)
+//   verify:      30/hr  (each call hits Facebook/Google/TikTok)
+//   TikTok auth start: 20/hr
+//   ballot lookups: 60/hr (page loads and platform switches call these)
+// Single-instance server, so in-memory state is enough — same caveat as
+// the results cache and TikTok sessions: a restart clears the buckets.
+// Reads (/api/results, /health) are NOT limited: the tally is cached and
+// a viral spike of readers must not be throttled.
+function rateLimit({ windowMs, max, message }) {
+  const hits = new Map(); // ip -> [timestamps, oldest first]
+  return (req, res, next) => {
+    const now = Date.now();
+    const ip = req.ip || (req.socket && req.socket.remoteAddress) || 'unknown';
+    let arr = hits.get(ip);
+    if (!arr) { arr = []; hits.set(ip, arr); }
+    while (arr.length && arr[0] <= now - windowMs) arr.shift();
+    if (arr.length >= max) {
+      const retryAfter = Math.ceil((arr[0] + windowMs - now) / 1000);
+      res.set('Retry-After', String(retryAfter));
+      return res.status(429).json({ error: message, retryAfter });
+    }
+    arr.push(now);
+    // Bound memory: drop the oldest IP bucket if the map grows too big.
+    if (hits.size > 10000) hits.delete(hits.keys().next().value);
+    next();
+  };
+}
+const HOUR = 60 * 60 * 1000;
+const TOO_MANY = '投票太频繁，请稍后再试';
+const stateVoteLimiter = rateLimit({ windowMs: HOUR, max: 10, message: TOO_MANY });
+const cityVoteLimiter = rateLimit({ windowMs: HOUR, max: 60, message: TOO_MANY });
+const verifyLimiter = rateLimit({ windowMs: HOUR, max: 30, message: TOO_MANY });
+const authStartLimiter = rateLimit({ windowMs: HOUR, max: 20, message: TOO_MANY });
+const ballotLookupLimiter = rateLimit({ windowMs: HOUR, max: 60, message: TOO_MANY });
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/health', (req, res) => res.json({ ok: true, db: dbKind }));
@@ -739,7 +790,7 @@ app.get('/api/auth-config', (req, res) => {
   });
 });
 
-app.post('/api/verify-facebook', async (req, res) => {
+app.post('/api/verify-facebook', verifyLimiter, async (req, res) => {
   try {
     const me = await verifyFacebookToken(req.body && req.body.accessToken);
     res.json({ id: me.id, name: me.name });
@@ -748,7 +799,7 @@ app.post('/api/verify-facebook', async (req, res) => {
   }
 });
 
-app.post('/api/verify-google', async (req, res) => {
+app.post('/api/verify-google', verifyLimiter, async (req, res) => {
   try {
     const me = await verifyGoogleToken(req.body && req.body.idToken);
     res.json({ id: me.id, name: me.name });
@@ -758,7 +809,7 @@ app.post('/api/verify-google', async (req, res) => {
 });
 
 // TikTok Login Kit: redirect flow (TikTok has no JS SDK login like Facebook).
-app.get('/auth/tiktok/start', (req, res) => {
+app.get('/auth/tiktok/start', authStartLimiter, (req, res) => {
   if (!TIKTOK_CLIENT_KEY || !TIKTOK_CLIENT_SECRET) {
     return res.status(500).send('服务器未配置 TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET，无法接 TikTok 登录');
   }
@@ -792,7 +843,7 @@ app.get('/auth/tiktok/callback', async (req, res) => {
   }
 });
 
-app.post('/api/verify-tiktok', async (req, res) => {
+app.post('/api/verify-tiktok', verifyLimiter, async (req, res) => {
   try {
     const s = verifyTikTokSession(req.body && (req.body.sessionId || req.body.tiktokSessionId));
     res.json({ id: s.openId, name: s.displayName });
@@ -801,7 +852,7 @@ app.post('/api/verify-tiktok', async (req, res) => {
   }
 });
 
-app.post('/api/vote', async (req, res) => {
+app.post('/api/vote', stateVoteLimiter, async (req, res) => {
   try {
     const b = req.body || {};
     const platform = String(b.platform || '').toLowerCase();
@@ -891,7 +942,7 @@ app.post('/api/vote', async (req, res) => {
   }
 });
 
-app.get('/api/my-ballot', async (req, res) => {
+app.get('/api/my-ballot', ballotLookupLimiter, async (req, res) => {
   try {
     const platform = String(req.query.platform || '').toLowerCase();
     if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
@@ -929,7 +980,7 @@ app.get('/api/city-results', async (req, res) => {
   res.json(await cachedCityResults(stateCode, view));
 });
 
-app.post('/api/city-vote', async (req, res) => {
+app.post('/api/city-vote', cityVoteLimiter, async (req, res) => {
   try {
     const b = req.body || {};
     const platform = String(b.platform || '').toLowerCase();
@@ -986,7 +1037,7 @@ app.post('/api/city-vote', async (req, res) => {
   }
 });
 
-app.get('/api/my-city-ballot', async (req, res) => {
+app.get('/api/my-city-ballot', ballotLookupLimiter, async (req, res) => {
   try {
     const platform = String(req.query.platform || '').toLowerCase();
     if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });

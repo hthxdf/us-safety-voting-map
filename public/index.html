@@ -240,7 +240,7 @@ zh: {
   loginTiktokFirst: '请先点「用 TikTok 登录」。',
   enterAccount: '请填写账号名。', submitting: '正在提交…',
   voteOk: '投票成功，已锁定。', networkError: '网络错误，投票未提交。', voteFailed: '投票失败',
-  alreadyVoted: '该账号这一类已经投过，不能更改',
+  alreadyVoted: '该账号这一类已经投过，不能更改', rateLimited: '投票太频繁，请稍后再试',
   choiceSafe: '最安全', choiceDanger: '最危险',
   sameCity: '同一个城市不能同时是最安全又是最危险，请换一个城市。',
   pickCity: '请先选一个城市。',
@@ -320,7 +320,7 @@ en: {
   loginTiktokFirst: 'Please log in with TikTok first.',
   enterAccount: 'Please enter your account name.', submitting: 'Submitting…',
   voteOk: 'Vote submitted and locked.', networkError: 'Network error — vote not submitted.', voteFailed: 'Vote failed',
-  alreadyVoted: 'This account has already voted in this category and cannot change it',
+  alreadyVoted: 'This account has already voted in this category and cannot change it', rateLimited: 'Too many votes — please try again later',
   choiceSafe: 'Safest', choiceDanger: 'Most dangerous',
   sameCity: 'The same city cannot be both the safest and the most dangerous — please pick a different one.',
   pickCity: 'Please pick a city first.',
@@ -400,7 +400,7 @@ es: {
   loginTiktokFirst: 'Primero inicia sesión con TikTok.',
   enterAccount: 'Escribe tu nombre de cuenta.', submitting: 'Enviando…',
   voteOk: 'Voto enviado y bloqueado.', networkError: 'Error de red; el voto no se envió.', voteFailed: 'Error al votar',
-  alreadyVoted: 'Esta cuenta ya votó en esta categoría y no se puede cambiar',
+  alreadyVoted: 'Esta cuenta ya votó en esta categoría y no se puede cambiar', rateLimited: 'Demasiados votos; inténtalo de nuevo más tarde',
   choiceSafe: 'Más seguro', choiceDanger: 'Más peligroso',
   sameCity: 'La misma ciudad no puede ser a la vez la más segura y la más peligrosa; elige otra ciudad.',
   pickCity: 'Elige primero una ciudad.',
@@ -430,6 +430,7 @@ const SERVER_MSG = {
   '投票失败': 'voteFailed', '平台无效': 'pickState', '州无效': 'pickState',
   '请选择 最安全 或 最危险': 'pickChoice', '请填写账号名': 'enterAccount',
   '查询失败': 'voteFailed', '网络错误，投票未提交。': 'networkError',
+  '投票太频繁，请稍后再试': 'rateLimited',
 };
 function translateServerMsg(s) {
   if (!s) return '';

@@ -1037,7 +1037,12 @@ async function setupGoogleButton() {
       auto_select: false,
     });
     if (m) msg(m, '');
-    google.accounts.id.renderButton(wrap, { theme: 'outline', size: 'large', text: 'signin_with', width: 260 });
+    // GIS otherwise follows the Google account / page lang (stuck on Chinese
+    // for the owner); pin the button to the site language. renderAuthArea()
+    // re-runs on every language switch, so the button re-renders localized.
+    const locale = lang === 'zh' ? 'zh-CN' : lang;
+    const width = Math.max(240, Math.min(320, wrap.clientWidth || 320));
+    google.accounts.id.renderButton(wrap, { theme: 'outline', size: 'large', text: 'signin_with', width, locale });
   } catch (e) {
     if (m) msg(m, e.message || t('googleFailed'), 'err');
   }

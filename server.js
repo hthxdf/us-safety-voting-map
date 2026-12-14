@@ -539,7 +539,7 @@ async function dbCityResults(stateCode, view) {
       `SELECT city, choice, COUNT(*)::int AS n FROM city_votes${where} GROUP BY city, choice`, params);
     tallyRows = r.rows;
     const t = await pgPool.query(
-      'SELECT platform, COUNT(*)::int AS n FROM city_votes WHERE state_code = $1 GROUP BY platform', [stateCode]);
+      'SELECT platform, COUNT(*)::int AS n FROM city_votes WHERE state_code = $1 AND platform = ANY($2) GROUP BY platform', [stateCode, PUBLIC_PLATFORMS]);
     totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
     for (const row of t.rows) totals[row.platform] = row.n;
   } else {
@@ -560,7 +560,7 @@ async function dbCityResults(stateCode, view) {
       return { city, choice, n };
     });
     totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
-    for (const r of inState) totals[r.platform] = (totals[r.platform] || 0) + 1;
+    for (const r of inState) if (PUBLIC_PLATFORMS.includes(r.platform)) totals[r.platform] = (totals[r.platform] || 0) + 1;
   }
   const cities = {};
   for (const r of tallyRows) {
@@ -588,7 +588,7 @@ async function dbResults(view) {
     const r = await pgPool.query(
       `SELECT state_code, choice, COUNT(*)::int AS n FROM votes${where} GROUP BY state_code, choice`, params);
     tallyRows = r.rows;
-    const t = await pgPool.query('SELECT platform, COUNT(*)::int AS n FROM votes GROUP BY platform');
+    const t = await pgPool.query('SELECT platform, COUNT(*)::int AS n FROM votes WHERE platform = ANY($1) GROUP BY platform', [PUBLIC_PLATFORMS]);
     totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
     for (const row of t.rows) totals[row.platform] = row.n;
   } else {
@@ -608,7 +608,7 @@ async function dbResults(view) {
       return { state_code, choice, n };
     });
     totals = Object.fromEntries(PLATFORMS.map((p) => [p, 0]));
-    for (const r of allRows) totals[r.platform] = (totals[r.platform] || 0) + 1;
+    for (const r of allRows) if (PUBLIC_PLATFORMS.includes(r.platform)) totals[r.platform] = (totals[r.platform] || 0) + 1;
   }
   const states = {};
   for (const s of STATES) states[s.code] = { code: s.code, name: s.name, zh: s.zh, safe: 0, danger: 0 };
@@ -674,8 +674,9 @@ async function resolveAccount(platform, src) {
     // X is hidden from the public UI and excluded from public totals).
     throw Object.assign(new Error('请先用 TikTok 登录再投票'), { status: 401 });
   }
-  const name = normalizeAccountName(src.accountName || src.account);
-  if (!name) throw Object.assign(new Error('请填写账号名'), { status: 400 });
+  // X has no login integration and is hidden from the public UI; typed
+  // names are not accepted for any platform anymore.
+  throw Object.assign(new Error('该平台暂未开放投票'), { status: 403 });
   return { accountKey: name, displayName: String(src.accountName || src.account).trim(), verified: false };
 }
 
@@ -750,6 +751,7 @@ const tiktokSessions = new Map(); // sessionId -> { openId, displayName, created
 const TIKTOK_STATE_TTL_MS = 10 * 60 * 1000;
 const TIKTOK_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 function tiktokBaseUrl(req) {
+  if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/+$/, '');
   const proto = req.get('x-forwarded-proto') || req.protocol;
   return `${proto}://${req.get('host')}`;
 }
@@ -846,7 +848,18 @@ const verifyLimiter = rateLimit({ windowMs: HOUR, max: 30, message: TOO_MANY });
 const authStartLimiter = rateLimit({ windowMs: HOUR, max: 20, message: TOO_MANY });
 const ballotLookupLimiter = rateLimit({ windowMs: HOUR, max: 60, message: TOO_MANY });
 
-app.use(express.static(path.join(__dirname, 'public')));
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('X-Frame-Options', 'SAMEORIGIN');
+  res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, filePath) {
+    if (/\.(json)$/.test(filePath)) res.set('Cache-Control', 'public, max-age=86400');
+    else if (/\.html$/.test(filePath)) res.set('Cache-Control', 'no-cache');
+  },
+}));
 
 app.get('/health', (req, res) => res.json({ ok: true, db: dbKind }));
 
@@ -986,11 +999,7 @@ app.post('/api/vote', stateVoteLimiter, async (req, res) => {
       // pollute the public totals — that hole is now closed.
       return res.status(401).json({ error: '请先用 TikTok 登录再投票' });
     } else {
-      const name = normalizeAccountName(b.accountName || b.account);
-      if (!name) return res.status(400).json({ error: '请填写账号名' });
-      accountKey = name;
-      displayName = String(b.accountName || b.account).trim();
-      verified = false;
+      return res.status(403).json({ error: '该平台暂未开放投票' });
     }
 
     const result = await dbInsertVotes(requested.map((r) => ({
@@ -1004,7 +1013,7 @@ app.post('/api/vote', stateVoteLimiter, async (req, res) => {
     if (!result.inserted.length && result.already.length) {
       return res.status(409).json({ error: 'already_voted', message: '该账号这一类已经投过，不能更改', ballots, ballot: result.already[0] });
     }
-    res.set('Cache-Control', 'public, max-age=30');
+    res.set('Cache-Control', 'no-store');
     clearResultsCache();
     res.json({ ok: true, ballots, ballot: result.inserted[0] || result.already[0] || null, inserted: result.inserted, alreadyVoted: result.already });
   } catch (e) {
@@ -1012,26 +1021,25 @@ app.post('/api/vote', stateVoteLimiter, async (req, res) => {
   }
 });
 
-app.get('/api/my-ballot', ballotLookupLimiter, async (req, res) => {
+app.post('/api/my-ballot', ballotLookupLimiter, async (req, res) => {
   try {
-    const platform = String(req.query.platform || '').toLowerCase();
+    const q = req.body || {};
+    const platform = String(q.platform || '').toLowerCase();
     if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
     let accountKey;
     if (platform === 'facebook') {
-      const me = await verifyFacebookToken(req.query.accessToken);
+      const me = await verifyFacebookToken(q.accessToken);
       accountKey = `fb:${me.id}`;
     } else if (platform === 'youtube') {
-      const me = await verifyGoogleToken(req.query.idToken);
+      const me = await verifyGoogleToken(q.idToken);
       accountKey = `google:${me.id}`;
-    } else if (platform === 'tiktok' && (req.query.sessionId || req.query.tiktokSessionId)) {
-      const s = verifyTikTokSession(req.query.sessionId || req.query.tiktokSessionId);
+    } else if (platform === 'tiktok' && (q.sessionId || q.tiktokSessionId)) {
+      const s = verifyTikTokSession(q.sessionId || q.tiktokSessionId);
       accountKey = `tiktok:${s.openId}`;
     } else if (platform === 'tiktok') {
       return res.status(401).json({ error: '请先用 TikTok 登录再投票' });
     } else {
-      const name = normalizeAccountName(req.query.accountName || req.query.account);
-      if (!name) return res.status(400).json({ error: '请填写账号名' });
-      accountKey = name;
+      return res.status(403).json({ error: '该平台暂未开放投票' });
     }
     const ballots = await dbGetBallots(platform, accountKey);
     res.json({ ballots, ballot: ballots[0] || null });
@@ -1103,7 +1111,7 @@ app.post('/api/city-vote', cityVoteLimiter, async (req, res) => {
     if (!result.inserted.length && result.already.length) {
       return res.status(409).json({ error: 'already_voted', message: '该账号这一类已经投过，不能更改', ballots, ballot: result.already[0] });
     }
-    res.set('Cache-Control', 'public, max-age=30');
+    res.set('Cache-Control', 'no-store');
     clearResultsCache();
     res.json({ ok: true, ballots, ballot: result.inserted[0] || result.already[0] || null, inserted: result.inserted, alreadyVoted: result.already });
   } catch (e) {
@@ -1111,13 +1119,14 @@ app.post('/api/city-vote', cityVoteLimiter, async (req, res) => {
   }
 });
 
-app.get('/api/my-city-ballot', ballotLookupLimiter, async (req, res) => {
+app.post('/api/my-city-ballot', ballotLookupLimiter, async (req, res) => {
   try {
-    const platform = String(req.query.platform || '').toLowerCase();
+    const q = req.body || {};
+    const platform = String(q.platform || '').toLowerCase();
     if (!PLATFORMS.includes(platform)) return res.status(400).json({ error: '平台无效' });
-    const stateCode = String(req.query.state || req.query.stateCode || '').toUpperCase();
+    const stateCode = String(q.state || q.stateCode || '').toUpperCase();
     if (!STATE_BY_CODE[stateCode]) return res.status(400).json({ error: '州无效' });
-    const me = await resolveAccount(platform, req.query);
+    const me = await resolveAccount(platform, q);
     // Return ALL of the account's city ballots, not just this state's:
     // an account's city votes live in exactly one state, and the caller
     // needs to know which one (e.g. to show "locked to California"
@@ -1138,13 +1147,16 @@ app.get('/api/results', async (req, res) => {
 
 // Back-compat alias used by the earlier Muse build's probe flow.
 app.get('/api/getresults', async (req, res) => {
+  const view = String(req.query.view || 'all').toLowerCase();
+  if (view !== 'all' && !PLATFORMS.includes(view)) return res.status(400).json({ error: 'view 无效' });
   res.set('Cache-Control', 'public, max-age=30');
-  res.json(await cachedResults(String(req.query.view || 'all').toLowerCase()));
+  res.json(await cachedResults(view));
 });
 
 app.get('/privacy', (req, res) => res.sendFile(path.join(__dirname, 'public', 'privacy.html')));
 app.get('/terms', (req, res) => res.sendFile(path.join(__dirname, 'public', 'terms.html')));
 
+app.use('/api/', (req, res) => res.status(404).json({ error: '接口不存在' }));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 dbInit().then(() => {

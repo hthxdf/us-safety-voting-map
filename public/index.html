@@ -12,7 +12,7 @@
   header p { margin: 0; opacity: .85; font-size: 14px; }
   header .slogan { margin-top: 8px; opacity: 1; font-size: 15px; font-weight: 700; }
   .lang-switch { position: absolute; top: 14px; right: 16px; display: flex; gap: 6px; }
-  .lang-switch button { background: transparent; border: 1px solid rgba(255,255,255,.55); color: #fff; border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .lang-switch button { background: transparent; border: 1px solid rgba(255,255,255,.55); color: #fff; border-radius: 14px; padding: 8px 12px; min-height: 36px; cursor: pointer; font-size: 12px; }
   .lang-switch button.active { background: #fff; color: #16233f; border-color: #fff; }
   main { max-width: 980px; margin: 0 auto; padding: 16px; }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
@@ -31,7 +31,7 @@
   #map text.state-label { font-size: 11px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; paint-order: stroke; stroke: rgba(255,255,255,.9); stroke-width: 3px; }
   #mapFallback { display: none; background: #fff8e1; border: 1px solid #f0d48a; border-radius: 8px; padding: 10px; font-size: 14px; margin-bottom: 10px; }
   .states { display: flex; flex-wrap: wrap; gap: 6px; }
-  .states button { border: 1px solid #cbd2dc; background: #fff; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px; }
+  .states button { border: 1px solid #cbd2dc; background: #fff; border-radius: 6px; padding: 10px 12px; min-height: 40px; cursor: pointer; font-size: 13px; }
   .states button.selected { background: #16233f; color: #fff; }
   .states button.safe-pick { background: #137333; color: #fff; border-color: #137333; }
   .states button.danger-pick { background: #a50e0e; color: #fff; border-color: #a50e0e; }
@@ -45,7 +45,7 @@
   #btnSafe.on { background: #137333; color: #fff; }
   #btnDanger { background: #fce8e6; color: #a50e0e; border-color: #a50e0e; }
   #btnDanger.on { background: #a50e0e; color: #fff; }
-  input[type=text] { width: 100%; padding: 10px; font-size: 15px; border: 1px solid #cbd2dc; border-radius: 8px; }
+  input[type=text] { width: 100%; padding: 10px; font-size: 16px; border: 1px solid #cbd2dc; border-radius: 8px; }
   .btn-primary { background: #1877f2; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; font-size: 15px; cursor: pointer; }
   .btn-primary:disabled { opacity: .6; cursor: default; }
   .btn-google { background: #fff; color: #1f1f1f; border: 1px solid #747775; border-radius: 8px; padding: 12px 18px; font-size: 15px; cursor: pointer; }
@@ -1111,21 +1111,17 @@ async function onGoogleCredential(resp) {
 
 async function checkMyBallot() {
   try {
-    let url;
+    let body;
     if (votePlatform === 'facebook') {
       if (!fbToken) { resetPicks(); return; }
-      url = `/api/my-ballot?platform=facebook&accessToken=${encodeURIComponent(fbToken)}`;
+      body = { platform: 'facebook', accessToken: fbToken };
     } else if (votePlatform === 'youtube') {
       if (!googleToken) { resetPicks(); return; }
-      url = `/api/my-ballot?platform=youtube&idToken=${encodeURIComponent(googleToken)}`;
+      body = { platform: 'youtube', idToken: googleToken };
     } else if (votePlatform === 'tiktok' && tiktokSessionId) {
-      url = `/api/my-ballot?platform=tiktok&sessionId=${encodeURIComponent(tiktokSessionId)}`;
-    } else {
-      const name = (localStorage.getItem('acct:' + votePlatform) || '').trim();
-      if (!name) { resetPicks(); return; }
-      url = `/api/my-ballot?platform=${votePlatform}&accountName=${encodeURIComponent(name)}`;
-    }
-    const res = await fetch(url);
+      body = { platform: 'tiktok', sessionId: tiktokSessionId };
+    } else { resetPicks(); return; }
+    const res = await fetch('/api/my-ballot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json();
     const ballots = data.ballots || (data.ballot ? [data.ballot] : []);
     if (ballots.length) showBallots(ballots);
@@ -1422,21 +1418,17 @@ function renderCityResults() {
 async function checkMyCityBallot() {
   if (!cityState) return;
   try {
-    let url;
+    let body;
     if (votePlatform === 'facebook') {
       if (!fbToken) { resetCityPicks(); return; }
-      url = `/api/my-city-ballot?platform=facebook&state=${cityState}&accessToken=${encodeURIComponent(fbToken)}`;
+      body = { platform: 'facebook', state: cityState, accessToken: fbToken };
     } else if (votePlatform === 'youtube') {
       if (!googleToken) { resetCityPicks(); return; }
-      url = `/api/my-city-ballot?platform=youtube&state=${cityState}&idToken=${encodeURIComponent(googleToken)}`;
+      body = { platform: 'youtube', state: cityState, idToken: googleToken };
     } else if (votePlatform === 'tiktok' && tiktokSessionId) {
-      url = `/api/my-city-ballot?platform=tiktok&state=${cityState}&sessionId=${encodeURIComponent(tiktokSessionId)}`;
-    } else {
-      const name = (localStorage.getItem('acct:' + votePlatform) || '').trim();
-      if (!name) { resetCityPicks(); return; }
-      url = `/api/my-city-ballot?platform=${votePlatform}&state=${cityState}&accountName=${encodeURIComponent(name)}`;
-    }
-    const res = await fetch(url);
+      body = { platform: 'tiktok', state: cityState, sessionId: tiktokSessionId };
+    } else { resetCityPicks(); return; }
+    const res = await fetch('/api/my-city-ballot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json();
     const ballots = data.ballots || (data.ballot ? [data.ballot] : []);
     if (ballots.length) showCityBallots(ballots);

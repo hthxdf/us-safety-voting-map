@@ -729,8 +729,9 @@ function geomCentroid(geom, code) {
 const LABEL_NUDGE = { RI: [18, -2], DE: [22, 0], DC: [24, 14] };
 async function loadMap() {
   const urls = [
-    'https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/data/geojson/us-states.json',
+    '/us-states.json',
     'https://cdn.jsdelivr.net/gh/PublicaMundi/MappingAPI@master/data/geojson/us-states.json',
+    'https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/data/geojson/us-states.json',
   ];
   for (const url of urls) {
     try {

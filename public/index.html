@@ -50,6 +50,17 @@
   .btn-primary:disabled { opacity: .6; cursor: default; }
   .btn-google { background: #fff; color: #1f1f1f; border: 1px solid #747775; border-radius: 8px; padding: 12px 18px; font-size: 15px; cursor: pointer; }
   .btn-google:disabled { opacity: .6; cursor: default; }
+  /* Self-drawn trilingual Google button: the visible label follows the site
+     language (the GIS button's locale did not). The official GIS button is
+     layered transparently on top so the click still runs Google's own
+     credential flow and returns the same ID token the backend verifies. */
+  .google-custom-wrap { position: relative; display: inline-flex; max-width: 100%; border-radius: 8px; cursor: pointer; }
+  .google-custom-wrap:focus-within { outline: 2px solid #1877f2; outline-offset: 2px; }
+  .google-custom-wrap:hover .btn-google-custom { background: #f8f9fa; box-shadow: 0 1px 2px rgba(60,64,67,.3); }
+  .btn-google-custom { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; max-width: 100%; padding: 10px 16px; font-weight: 500; pointer-events: none; }
+  .btn-google-custom svg { width: 18px; height: 18px; flex: 0 0 auto; }
+  #googleOfficialBtn { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; overflow: hidden; }
+  #googleOfficialBtn iframe { max-width: 100%; }
   .btn-vote { background: #16233f; color: #fff; border: 0; border-radius: 8px; padding: 12px 18px; font-size: 16px; cursor: pointer; width: 100%; margin-top: 12px; }
   .btn-vote:disabled { opacity: .6; cursor: default; }
   .msg { margin-top: 10px; font-size: 14px; min-height: 20px; }
@@ -225,7 +236,7 @@ zh: {
   fbSdkFailed: 'Facebook 登录组件加载失败（connect.facebook.net 打不开），请确认网络能访问 Facebook 后重试。',
   fbVerified: '已通过 Facebook 登录验证：{name}', fbFailed: 'Facebook 登录失败',
   googleNote: 'YouTube 必须先用 Google 登录，后端用 Google 发回的账号 ID 锁票，每类一票。',
-  googleLogin: '用 Google 登录', googleLoggedIn: '已登录：{name}（点此换账号）',
+  googleLogin: '使用 Google 账号登录', googleLoggedIn: '已登录：{name}（点此换账号）',
   googleOpening: '正在打开 Google 登录…', googleLoading: '正在加载 Google 登录组件…', googleWaiting: '等待 Google 登录…',
   googleTimeout: 'Google 登录 60 秒没有回应：请确认浏览器允许本站弹窗。',
   googleCancelled: 'Google 登录未完成或被取消。', googleNoClient: '本站还没有配 Google Client ID。',
@@ -496,6 +507,7 @@ let googleReady = false;
 let googleToken = null;
 let googleName = null;
 let googleScriptPromise = null;
+let googleInitialized = false;
 let tiktokReady = false;
 let tiktokSessionId = null;
 let tiktokName = null;
@@ -913,10 +925,23 @@ function renderAuthArea() {
         <div class="msg" id="googleMsg"></div>`;
       $('googleLoginBtn').onclick = () => { googleToken = null; googleName = null; renderAuthArea(); checkMyBallot(); };
     } else {
+      // Visible label is our own trilingual button; the official GIS
+      // button overlays it transparently (see .google-custom-wrap CSS),
+      // so the text follows the site language while Google still runs
+      // the sign-in flow. The custom layer is pointer-events:none and
+      // aria-hidden — the GIS iframe on top is the real control.
       area.innerHTML = `
         <p class="note">${t('googleNote')}</p>
-        <div id="googleBtnWrap"></div>
+        <div class="google-custom-wrap" id="googleBtnWrap">
+          <button class="btn-google btn-google-custom" type="button" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"/><path fill="#FF3D00" d="M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z"/><path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238C29.211 35.091 26.715 36 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"/><path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571.001-.001.002-.001.003-.002l6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"/></svg><span>${t('googleLogin')}</span></button>
+          <div id="googleOfficialBtn"></div>
+        </div>
         <div class="msg" id="googleMsg"></div>`;
+      // Clicks that miss the GIS iframe (edges, or SDK not loaded yet)
+      // retry setup instead of doing nothing.
+      $('googleBtnWrap').onclick = () => {
+        if (!$('googleOfficialBtn').firstChild) setupGoogleButton();
+      };
       setupGoogleButton();
     }
   } else if (votePlatform === 'tiktok' && tiktokReady) {
@@ -1013,7 +1038,7 @@ function loadGoogleSdk() {
     }, 20000);
     const s = document.createElement('script');
     s.id = 'google-gsi';
-    s.src = 'https://accounts.google.com/gsi/client';
+    s.src = 'https://accounts.google.com/gsi/client?hl=' + lang;
     s.async = true;
     s.defer = true;
     s.onload = () => { clearTimeout(timer); resolve(); };
@@ -1024,27 +1049,42 @@ function loadGoogleSdk() {
 }
 async function setupGoogleButton() {
   const wrap = $('googleBtnWrap');
+  const official = $('googleOfficialBtn');
   const m = $('googleMsg');
-  if (!wrap) return;
+  if (!wrap || !official) return;
   if (!configLoaded) return;
   if (!googleClientId) { if (m) msg(m, t('googleNoClient'), 'err'); return; }
+  if (wrap.dataset.state === 'loading' || wrap.dataset.state === 'ready') return;
+  wrap.dataset.state = 'loading';
   try {
     if (m) msg(m, t('googleLoading'));
     await loadGoogleSdk();
-    google.accounts.id.initialize({
-      client_id: googleClientId,
-      callback: onGoogleCredential,
-      auto_select: false,
-    });
-    if (m) msg(m, '');
-    // GIS otherwise follows the Google account / page lang (stuck on Chinese
-    // for the owner); pin the button to the site language. renderAuthArea()
-    // re-runs on every language switch, so the button re-renders localized.
+    // Language/platform switch may have re-rendered the auth area while
+    // the SDK was loading; the fresh wrap runs its own setup.
+    if (!wrap.isConnected) return;
+    if (!googleInitialized) {
+      google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: onGoogleCredential,
+        auto_select: false,
+      });
+      googleInitialized = true;
+    }
+    // Render the official button transparently over our trilingual one,
+    // sized to match it, so every click lands on Google's own flow.
+    // (prompt()/One Tap was rejected as the trigger: Google suppresses
+    // it after dismissals, so a custom button wired to it can go dead.)
+    const custom = wrap.querySelector('.btn-google-custom');
+    const measured = custom ? Math.round(custom.getBoundingClientRect().width) : 0;
+    const width = Math.max(200, Math.min(400, measured || 320));
     const locale = lang === 'zh' ? 'zh-CN' : lang;
-    const width = Math.max(240, Math.min(320, wrap.clientWidth || 320));
-    google.accounts.id.renderButton(wrap, { theme: 'outline', size: 'large', text: 'signin_with', width, locale });
+    official.innerHTML = '';
+    google.accounts.id.renderButton(official, { theme: 'outline', size: 'large', text: 'signin_with', width, locale });
+    wrap.dataset.state = 'ready';
+    if (m) msg(m, '');
   } catch (e) {
-    if (m) msg(m, e.message || t('googleFailed'), 'err');
+    wrap.dataset.state = '';
+    if (m && wrap.isConnected) msg(m, e.message || t('googleFailed'), 'err');
   }
 }
 async function onGoogleCredential(resp) {

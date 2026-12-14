@@ -200,7 +200,8 @@ zh: {
   nowPickingDanger: '现在选：最危险',
   notPicked: '还没选',
   lockedMark: '已锁定',
-  changeHint: '想改哪一类，点上面对应的按钮，再点别的州就换掉了。',
+  changeHint: '想改哪一类，点下面对应的按钮，再点别的州就换掉了。',
+  cityChangeHint: '想改哪一类，点下面对应的按钮，再点别的城市就换掉了。',
   sameState: '同一个州不能同时是最安全又是最危险，请换一个州。',
   lockedTitle: '已锁定的票', verifiedBadge: '已通过平台登录验证',
   lockedNote: '每类票投完就锁死，没有修改或撤回入口。另一类没投的话，还可以在上面继续投。换平台、换账号可以按各平台各算各的规则再投。',
@@ -281,7 +282,8 @@ en: {
   nowPickingDanger: 'Now picking: Most dangerous',
   notPicked: 'not picked yet',
   lockedMark: 'locked',
-  changeHint: 'To change a category, tap its button above, then tap another state to replace it.',
+  changeHint: 'To change a category, tap its button below, then tap another state to replace it.',
+  cityChangeHint: 'To change a category, tap its button below, then tap another city to replace it.',
   sameState: 'The same state cannot be both the safest and the most dangerous — please pick a different one.',
   lockedTitle: 'Your locked votes', verifiedBadge: 'Verified with platform login',
   lockedNote: 'Each vote locks once cast — no edit or withdraw option. If you have not cast the other category yet, you can still cast it above. You can vote again on another platform or with another account; each platform counts separately.',
@@ -362,7 +364,8 @@ es: {
   nowPickingDanger: 'Eligiendo ahora: Más peligroso',
   notPicked: 'aún no elegido',
   lockedMark: 'bloqueado',
-  changeHint: 'Para cambiar una categoría, toca su botón de arriba y luego otro estado para reemplazarlo.',
+  changeHint: 'Para cambiar una categoría, toca su botón de abajo y luego otro estado para reemplazarlo.',
+  cityChangeHint: 'Para cambiar una categoría, toca su botón de abajo y luego otra ciudad para reemplazarla.',
   sameState: 'El mismo estado no puede ser a la vez el más seguro y el más peligroso; elige otro estado.',
   lockedTitle: 'Tus votos bloqueados', verifiedBadge: 'Verificado con inicio de sesión de la plataforma',
   lockedNote: 'Cada voto queda bloqueado una vez emitido; no se puede modificar ni retirar. Si aún no has emitido la otra categoría, todavía puedes hacerlo arriba. Puedes votar de nuevo en otra plataforma o con otra cuenta; cada plataforma cuenta por separado.',
@@ -1305,7 +1308,7 @@ function updateCitySelInfo() {
     return `<span class="pick-chip ${kind}">${label}：${name}${locked ? ' · ' + t('lockedMark') : ''}</span>`;
   };
   const picking = (citySafeBallot && cityDangerBallot) ? ''
-    : `<br><span style="font-size:13px;color:#555">${cityActivePick === 'safe' ? t('nowPickingSafe') : t('nowPickingDanger')}。${t('changeHint')}</span>`;
+    : `<br><span style="font-size:13px;color:#555">${cityActivePick === 'safe' ? t('nowPickingSafe') : t('nowPickingDanger')}。${t('cityChangeHint')}</span>`;
   $('citySelInfo').innerHTML = chip('safe', citySafe, !!citySafeBallot) + chip('danger', cityDanger, !!cityDangerBallot) + picking;
   if (!citySafe && !cityDanger) btn.textContent = t('confirmVote');
   else if (citySafe && cityDanger) btn.textContent = newCityPicks().length === 2 ? t('confirmBoth') : t('confirmOne');
